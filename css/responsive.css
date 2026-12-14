@@ -1,0 +1,30 @@
+/* Responsive Quiz Modal for Portrait Mobile */
+@media (max-width: 600px) {
+  #quizModalCard {
+    width: 92% !important;
+    max-height: 88dvh !important;
+    overflow-y: auto !important;
+    padding: 14px !important;
+  }
+  #quizQuestionBox {
+    padding: 10px 12px !important;
+    margin-top: 10px !important;
+  }
+  #quizQuestionText {
+    font-size: 15.5px !important;
+    line-height: 1.4 !important;
+  }
+  #quizOptionsContainer {
+    gap: 8px !important;
+    margin-top: 10px !important;
+  }
+  #quizOptionsContainer button {
+    font-size: clamp(13px, 3.6vw, 15px) !important;
+    line-height: 1.35 !important;
+    height: auto !important;
+    min-height: 44px !important;
+    padding: 8px 12px !important;
+  }
+}
+
+

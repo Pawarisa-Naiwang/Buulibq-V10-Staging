@@ -1,0 +1,7 @@
+/* Admin-only styles. Most of the existing dashboard uses Tailwind utilities. */
+#adminDashboardModal .admin-nav-btn:focus-visible,
+#adminLoginModal button:focus-visible,
+#adminDashboardModal button:focus-visible {
+  outline: 2px solid #7c3aed;
+  outline-offset: 2px;
+}
