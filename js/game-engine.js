@@ -1463,12 +1463,36 @@ function startSynchronizedCountdown(
 
         engineCountdown = null;
 
-        overlay.classList.add("hidden");
+       
+overlay.classList.add("hidden");
 
-        startStage(
-          stageId,
-          sessionMeta
-        );
+// V10.1 - Recover lobby if startup fails.
+Promise.resolve(startStage(stageId, sessionMeta))
+  .then(ok => {
+    if (!ok && Game.state === "COUNTDOWN") {
+      Game.state = "LOBBY";
+
+      document
+        .getElementById("roomLobbyModal")
+        .classList.remove("hidden");
+
+      lobbyStartedSessionId = "";
+    }
+  })
+  .catch(error => {
+    console.error("[ROOM] Startup failed", error);
+
+    if (Game.state === "COUNTDOWN") {
+      Game.state = "LOBBY";
+
+      document
+        .getElementById("roomLobbyModal")
+        .classList.remove("hidden");
+
+      lobbyStartedSessionId = "";
+    }
+  });
+
       }
 
     }, 850);
@@ -2818,7 +2842,24 @@ document.getElementById(
 // เปิดใช้งานหลังจาก quiz.js และ leaderboard.js
 // รองรับ Remote Room Actions เรียบร้อยแล้ว
 
-window.questRemoteRoomReady = false;
+
+/* V10.1 - Remote Room Readiness */
+
+Object.defineProperty(window, "questRemoteRoomReady", {
+  configurable: true,
+
+  get() {
+    return window.questRemoteQuizReady === true &&
+      window.questRemoteLeaderboardReady === true &&
+      typeof window.getCurrentPlayer === "function" &&
+      typeof postGameAPI === "function" &&
+      typeof startStage === "function" &&
+      typeof startSynchronizedCountdown === "function" &&
+      typeof submitQuizAnswer === "function" &&
+      typeof finishFreeSync === "function";
+  }
+});
+
 
 // ============================================================
 // END OF GAME-ENGINE.JS
