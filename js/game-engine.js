@@ -1,0 +1,2825 @@
+"use strict";
+
+// BUU Library Quest — game-engine
+
+const PHYSICS = {
+  GRAVITY: 1580,
+  MOVE_SPEED: 315,
+  ACCEL: 2250,
+  FRICTION: 2050,
+  JUMP_VELOCITY: -630,
+  MAX_FALL_SPEED: 880
+};
+
+// ============================================================
+// 1. LEVEL BUILDER
+// ============================================================
+
+function computeJumpCapabilities() {
+
+  const maxJumpHeight =
+    (PHYSICS.JUMP_VELOCITY *
+      PHYSICS.JUMP_VELOCITY) /
+    (2 * PHYSICS.GRAVITY);
+
+  const airTime =
+    (2 * Math.abs(PHYSICS.JUMP_VELOCITY)) /
+    PHYSICS.GRAVITY;
+
+  const maxHorizontalJump =
+    PHYSICS.MOVE_SPEED * airTime;
+
+  return {
+    safeMaxHeight:
+      Math.floor(maxJumpHeight * 0.85),
+
+    safeMaxGap:
+      Math.floor(maxHorizontalJump * 0.65)
+  };
+}
+
+function buildStageLevel(stage, questionsList) {
+
+  const caps = computeJumpCapabilities();
+
+  const activeQuestions =
+    questionsList.filter(q => q.active !== false);
+
+  let orderedQuestions = [...activeQuestions];
+
+  if (stage.randomize) {
+
+    for (let i = orderedQuestions.length - 1; i > 0; i--) {
+
+      const j =
+        Math.floor(Math.random() * (i + 1));
+
+      [orderedQuestions[i], orderedQuestions[j]] =
+        [orderedQuestions[j], orderedQuestions[i]];
+    }
+  }
+
+  const groundY = 500;
+
+  const platforms = [];
+  const worms = [];
+  const checkpoints = [];
+  const questionBooks = [];
+
+  let cursorX = 0;
+
+  const startPlatW = 450;
+
+  platforms.push({
+    x: cursorX,
+    y: groundY,
+    w: startPlatW,
+    h: 180,
+    type: "ground",
+    vx: 0
+  });
+
+  cursorX += startPlatW;
+
+  for (let i = 0; i < orderedQuestions.length; i++) {
+
+    const q = orderedQuestions[i];
+
+    const pitWidth =
+      Math.min(
+        caps.safeMaxGap,
+        112 + (i % 3) * 12
+      );
+
+    cursorX += pitWidth;
+
+    const segW = 450 + (i % 2) * 70;
+
+    platforms.push({
+      x: cursorX,
+      y: groundY,
+      w: segW,
+      h: 180,
+      type: "ground",
+      vx: 0
+    });
+
+    const elevW = 160;
+    const elevX = cursorX + 95;
+
+    const elevY =
+      groundY -
+      Math.min(
+        caps.safeMaxHeight,
+        88 + (i % 2) * 15
+      );
+
+    platforms.push({
+      x: elevX,
+      y: elevY,
+      w: elevW,
+      h: 24,
+      type: "floating",
+      vx: 0
+    });
+
+    let hasMovingPlat = false;
+    let movPlat = null;
+
+    if (i % 3 === 1) {
+
+      hasMovingPlat = true;
+
+      const movW = 135;
+      const movStartX = elevX + elevW + 45;
+
+      const movY =
+        elevY -
+        Math.min(82, caps.safeMaxHeight - 15);
+
+      movPlat = {
+        x: movStartX,
+        y: movY,
+        w: movW,
+        h: 22,
+        type: "moving",
+        minX: movStartX - 25,
+        maxX: movStartX + 65,
+        vx: 48
+      };
+
+      platforms.push(movPlat);
+    }
+
+    if (hasMovingPlat && movPlat) {
+
+      questionBooks.push({
+        id: q.id,
+        index: i,
+        questionData: q,
+        attachedPlatform: movPlat,
+        offsetX: movPlat.w / 2 - 20,
+        x: movPlat.x + movPlat.w / 2 - 20,
+        y: movPlat.y - 50,
+        w: 40,
+        h: 40,
+        collected: false,
+        answeredCorrectly: null,
+        bobPhase: i * 0.9
+      });
+
+    } else {
+
+      const onElevated = i % 2 === 0;
+
+      questionBooks.push({
+        id: q.id,
+        index: i,
+        questionData: q,
+        attachedPlatform: null,
+
+        x: onElevated
+          ? elevX + elevW / 2 - 20
+          : cursorX + segW - 115,
+
+        y: onElevated
+          ? elevY - 50
+          : groundY - 50,
+
+        w: 40,
+        h: 40,
+        collected: false,
+        answeredCorrectly: null,
+        bobPhase: i * 0.9
+      });
+    }
+
+    if (i % 2 === 1 && Math.random() < 0.7) {
+
+      const patrolMin = cursorX + 50;
+      const patrolMax = cursorX + segW - 90;
+
+      if (patrolMax > patrolMin + 65) {
+
+        worms.push({
+
+          x: patrolMin +
+            Math.random() *
+            (patrolMax - patrolMin),
+
+          y: groundY - 22,
+
+          w: 38,
+          h: 22,
+
+          minX: patrolMin,
+          maxX: patrolMax,
+
+          vx:
+            (Math.random() < 0.5 ? 1 : -1) *
+            (50 + Math.random() * 24),
+
+          phase: Math.random() * Math.PI * 2
+        });
+      }
+    }
+
+    if (
+      (i + 1) % 3 === 0 &&
+      i < orderedQuestions.length - 1
+    ) {
+
+      checkpoints.push({
+        x: cursorX + segW - 48,
+        y: groundY - 76,
+        w: 36,
+        h: 76,
+        activated: false,
+        spawnX: cursorX + segW - 72,
+        spawnY: groundY - 78
+      });
+    }
+
+    cursorX += segW;
+  }
+
+  cursorX += Math.min(caps.safeMaxGap, 120);
+
+  const goalPlatW = 540;
+
+  platforms.push({
+    x: cursorX,
+    y: groundY,
+    w: goalPlatW,
+    h: 180,
+    type: "goal",
+    vx: 0
+  });
+
+  const goalDesk = {
+    x: cursorX + 260,
+    y: groundY - 115,
+    w: 170,
+    h: 115,
+    owlAngryTimer: 0,
+    owlHappy: false
+  };
+
+  return {
+    worldWidth: cursorX + goalPlatW,
+    groundY,
+    platforms,
+    worms,
+    checkpoints,
+    questionBooks,
+    goalDesk,
+    totalQuestions: orderedQuestions.length
+  };
+}
+
+// ============================================================
+// 2. GAME STATE
+// ============================================================
+
+const canvas =
+  document.getElementById("gameCanvas");
+
+const ctx =
+  canvas.getContext("2d");
+
+const Game = {
+
+  state: "MENU",
+
+  playMode: "FREE",
+  activityType: "FREE",
+
+  roomId: null,
+  sessionId: null,
+  participantId: null,
+
+  playerName: "",
+
+  remoteAttemptId: null,
+  remoteFinishPending: false,
+  remoteFinalized: false,
+  remoteResult: null,
+  remoteFinishStatus: null,
+  remoteOwnerUid: null,
+
+  stage: null,
+  level: null,
+
+  elapsedTime: 0,
+  stars: 0,
+  hearts: 5,
+  maxHearts: 5,
+
+  screenShake: 0,
+  particles: [],
+  toastTimer: null,
+
+  touchMode: "auto",
+  showMissingBookArrow: false,
+
+  player: {
+
+    x: 90,
+    y: 420,
+
+    w: 48,
+    h: 66,
+
+    vx: 0,
+    vy: 0,
+
+    facing: 1,
+
+    onGround: false,
+    standingPlatform: null,
+
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+
+    anim: "idle",
+
+    emotion: "normal",
+    emotionTimer: 0,
+
+    invulnTimer: 0,
+
+    spawnX: 90,
+    spawnY: 420
+  },
+
+  camera: {
+    x: 0,
+    y: 0
+  },
+
+  keys: {
+    left: false,
+    right: false,
+    jumpHeld: false
+  },
+
+  activeQuizBook: null,
+  isPreviewQuiz: false
+};
+
+// ============================================================
+// 3. CANVAS
+// ============================================================
+
+function resizeCanvas() {
+
+  const dpr =
+    Math.min(window.devicePixelRatio || 1, 2);
+
+  canvas.width =
+    window.innerWidth * dpr;
+
+  canvas.height =
+    window.innerHeight * dpr;
+
+  ctx.setTransform(
+    dpr, 0, 0, dpr, 0, 0
+  );
+}
+
+window.addEventListener(
+  "resize",
+  resizeCanvas
+);
+
+resizeCanvas();
+
+// ============================================================
+// 4. TOUCH CONTROLS
+// ============================================================
+
+function updateTouchControlsVisibility() {
+
+  const el =
+    document.getElementById("touchControls");
+
+  const isPlayingScreen = [
+
+    "PLAYING",
+    "PAUSED",
+    "QUIZ",
+    "DIALOG"
+
+  ].includes(Game.state);
+
+  if (!isPlayingScreen) {
+
+    el.classList.add("hidden");
+
+    return;
+  }
+
+  const isTouchDevice =
+
+    "ontouchstart" in window ||
+
+    navigator.maxTouchPoints > 0 ||
+
+    window.innerWidth < 900;
+
+  if (
+
+    Game.touchMode === "on" ||
+
+    (
+      Game.touchMode === "auto" &&
+      isTouchDevice
+    )
+
+  ) {
+
+    el.classList.remove("hidden");
+
+  } else {
+
+    el.classList.add("hidden");
+  }
+}
+
+// ============================================================
+// 5. GAME TOAST
+// ============================================================
+
+function showGameToast(
+  message,
+  variant = "info",
+  duration = 2600
+) {
+
+  const toast =
+    document.getElementById("gameToast");
+
+  toast.textContent = message;
+
+  toast.className =
+    "mt-1.5 px-3.5 py-1 rounded-full " +
+    "text-xs sm:text-sm font-bold shadow-lg " +
+    "border-2 transition-all duration-200 " +
+    "text-center max-w-[92vw] truncate animate-pop ";
+
+  if (variant === "checkpoint") {
+
+    toast.className +=
+      "bg-emerald-100 border-emerald-500 text-emerald-900";
+
+  } else if (variant === "hurt") {
+
+    toast.className +=
+      "bg-rose-100 border-rose-500 text-rose-900";
+
+  } else {
+
+    toast.className +=
+      "bg-amber-100 border-amber-500 text-amber-950";
+  }
+
+  toast.classList.remove("hidden");
+
+  if (Game.toastTimer) {
+
+    clearTimeout(Game.toastTimer);
+  }
+
+  Game.toastTimer = setTimeout(() => {
+
+    toast.classList.add("hidden");
+
+  }, duration);
+}
+
+// ============================================================
+// 6. HEARTS HUD
+// ============================================================
+
+function renderHeartsHUD() {
+
+  const container =
+    document.getElementById("hudHearts");
+
+  container.innerHTML = "";
+
+  for (let i = 1; i <= Game.maxHearts; i++) {
+
+    const span =
+      document.createElement("span");
+
+    span.className =
+      "inline-flex items-center justify-center " +
+      "w-5 h-5 sm:w-6 sm:h-6 text-sm sm:text-base";
+
+    if (Game.hearts >= i) {
+
+      span.textContent = "❤️";
+
+    } else if (Game.hearts >= i - 0.5) {
+
+      span.innerHTML = `
+        <span class="relative inline-block">
+          <span class="opacity-30">🤍</span>
+          <span class="absolute inset-0 overflow-hidden"
+            style="width: 52%;">❤️</span>
+        </span>
+      `;
+
+    } else {
+
+      span.innerHTML =
+        '<span class="opacity-35">🤍</span>';
+    }
+
+    container.appendChild(span);
+  }
+}
+
+// ============================================================
+// 7. UPDATE HUD
+// ============================================================
+
+function updateHUD() {
+
+  document.getElementById(
+    "hudPlayerName"
+  ).textContent = Game.playerName;
+
+  document.getElementById(
+    "hudStageName"
+  ).textContent = Game.stage
+    ? Game.stage.name
+    : "";
+
+  const sessionBadge =
+    document.getElementById("hudSessionBadge");
+
+  if (
+
+    Game.activityType === "PRE" ||
+
+    Game.activityType === "POST"
+
+  ) {
+
+    sessionBadge.textContent =
+      Game.activityType + "-TEST";
+
+    sessionBadge.classList.remove("hidden");
+
+  } else {
+
+    sessionBadge.classList.add("hidden");
+  }
+
+  renderHeartsHUD();
+
+  const mins =
+    Math.floor(Game.elapsedTime / 60);
+
+  const secs =
+    Math.floor(Game.elapsedTime % 60);
+
+  document.getElementById(
+    "hudTimer"
+  ).textContent =
+    `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+
+  document.getElementById(
+    "hudStars"
+  ).textContent = Game.stars;
+
+  if (Game.level) {
+
+    const answeredCount =
+      Game.level.questionBooks.filter(
+        b => b.collected
+      ).length;
+
+    const totalQ =
+      Game.level.totalQuestions;
+
+    document.getElementById(
+      "hudQuestionProgress"
+    ).textContent =
+      `📖 ${answeredCount}/${totalQ}`;
+
+    const goalX =
+      Game.level.goalDesk.x;
+
+    const pct = Math.max(
+      0,
+      Math.min(
+        100,
+        (Game.player.x / Math.max(1, goalX)) * 100
+      )
+    );
+
+    document.getElementById(
+      "hudRulerFill"
+    ).style.width = `${pct}%`;
+
+    document.getElementById(
+      "hudRulerMarker"
+    ).style.left = `${pct}%`;
+  }
+}
+
+// ============================================================
+// 8. PARTICLE EFFECTS
+// ============================================================
+
+function spawnFireworks(
+  worldX,
+  worldY,
+  count = 42
+) {
+
+  const palette = [
+
+    "#FACC15",
+    "#F472B6",
+    "#A855F7",
+    "#38BDF8",
+    "#34D399",
+    "#FB7185"
+
+  ];
+
+  for (let i = 0; i < count; i++) {
+
+    const angle =
+      (Math.PI * 2 * i) / count +
+      (Math.random() - 0.5) * 0.3;
+
+    const speed =
+      110 + Math.random() * 230;
+
+    Game.particles.push({
+
+      x: worldX,
+      y: worldY,
+
+      vx: Math.cos(angle) * speed,
+
+      vy: Math.sin(angle) * speed - 90,
+
+      size: 4 + Math.random() * 4.5,
+
+      color: palette[i % palette.length],
+
+      life: 0.9 + Math.random() * 0.5,
+
+      maxLife: 1.4,
+
+      gravity: 340
+    });
+  }
+}
+
+function spawnRunningDust(worldX, worldY) {
+
+  Game.particles.push({
+
+    x: worldX,
+    y: worldY,
+
+    vx: (Math.random() - 0.5) * 35,
+
+    vy: -15 - Math.random() * 25,
+
+    size: 3 + Math.random() * 3,
+
+    color: "rgba(255,255,255,0.7)",
+
+    life: 0.35,
+
+    maxLife: 0.35,
+
+    gravity: 0
+  });
+}
+
+// ============================================================
+// 9. BACKEND GAME STATE
+// ============================================================
+
+let freeStartPending = false;
+
+let engineGeneration = 0;
+
+let engineCountdown = null;
+
+function remoteGamePayload() {
+
+  return {
+
+    attempt_id:
+      Game.remoteAttemptId,
+
+    participant_id:
+      Game.participantId,
+
+    room_id:
+      Game.roomId || "FREE_PLAY",
+
+    session_id:
+      Game.sessionId || "",
+
+    stage_id:
+      Game.stage?.id,
+
+    session_type:
+      Game.activityType
+  };
+}
+
+// ============================================================
+// 10. SAVE GAME RESULT TO APPS SCRIPT
+// ============================================================
+
+async function finishFreeSync(status) {
+
+  if (
+    !Game.remoteAttemptId ||
+    Game.remoteFinishPending
+  ) {
+
+    return false;
+  }
+
+  if (Game.remoteFinalized) {
+
+    return true;
+  }
+
+  Game.remoteFinishStatus = status;
+
+  Game.remoteFinishPending = true;
+
+  try {
+
+    const user =
+      await window.getCurrentPlayer();
+
+    if (
+      !user ||
+      user.uid !== Game.remoteOwnerUid
+    ) {
+
+      throw new Error(
+        "บัญชีผู้เล่นเปลี่ยนแปลง"
+      );
+    }
+
+    const result =
+      await postGameAPI(
+
+        Game.playMode === "ROOM"
+          ? "completeGame"
+          : "finishFreeGame",
+
+        {
+
+          ...remoteGamePayload(),
+
+          attempt_status: status,
+
+          hearts_remaining:
+            Math.floor(
+              Math.max(
+                0,
+                Math.min(5, Game.hearts)
+              )
+            )
+        }
+      );
+
+    Game.remoteResult = result;
+
+    Game.remoteFinalized = true;
+
+    showGameToast(
+      "บันทึกผลลงฐานข้อมูลแล้ว",
+      "success"
+    );
+
+    return true;
+
+  } catch (err) {
+
+    console.error(err);
+
+    alert(
+      "ยังบันทึกผลไม่สำเร็จ: " +
+      err.message +
+      " กรุณาลองบันทึกอีกครั้งก่อนออกจากเกม"
+    );
+
+    return false;
+
+  } finally {
+
+    Game.remoteFinishPending = false;
+  }
+}
+
+// ============================================================
+// 11. START STAGE
+// ============================================================
+
+async function startStage(
+  stageId,
+  sessionMeta = null
+) {
+
+  if (
+    freeStartPending ||
+    Game.remoteFinishPending
+  ) {
+
+    return false;
+  }
+
+  if (
+    Game.remoteAttemptId &&
+    !Game.remoteFinalized
+  ) {
+
+    if (Game.remoteFinishStatus) {
+
+      if (
+        !await finishFreeSync(
+          Game.remoteFinishStatus
+        )
+      ) {
+
+        return false;
+      }
+
+    } else {
+
+      alert(
+        "ยังมีรอบการเล่นที่ไม่สิ้นสุด " +
+        "กรุณาเล่นรอบเดิมให้จบ"
+      );
+
+      return false;
+    }
+  }
+
+  freeStartPending = true;
+
+  const generation =
+    ++engineGeneration;
+
+  let chosenStage;
+  let qList;
+  let remote;
+
+  try {
+
+    const user =
+      await window.getCurrentPlayer();
+
+    if (!user?.uid) {
+
+      throw new Error(
+        "กรุณาเข้าสู่ระบบด้วย Google"
+      );
+    }
+
+    const backendStage =
+
+      /^stage_[1-4]$/.test(stageId)
+
+        ? "STG_0" + stageId.slice(-1)
+
+        : String(stageId || "");
+
+    if (!backendStage) {
+
+      throw new Error(
+        "กรุณาเลือกด่าน"
+      );
+    }
+
+    // โหลดข้อมูลด่านจาก Apps Script
+
+    const stage =
+      await postGameAPI(
+
+        "getStageData",
+
+        {
+          stage_id: backendStage
+        }
+      );
+
+    if (
+
+      !stage ||
+
+      String(stage.stage_id) !== backendStage
+
+    ) {
+
+      throw new Error(
+        "ข้อมูลด่านไม่ถูกต้อง"
+      );
+    }
+
+    // ========================================================
+    // ROOM CODE
+    // ========================================================
+
+    if (sessionMeta) {
+
+      if (
+        window.questRemoteRoomReady !== true
+      ) {
+
+        throw new Error(
+          "ระบบตอบคำถาม Room ยังไม่พร้อม"
+        );
+      }
+
+      if (
+
+        !sessionMeta.roomId ||
+
+        !sessionMeta.sessionId ||
+
+        !sessionMeta.participantId ||
+
+        !["PRE", "POST"].includes(
+          sessionMeta.activityType
+        )
+
+      ) {
+
+        throw new Error(
+          "ข้อมูล Session ไม่ครบ"
+        );
+      }
+
+      remote =
+        await postGameAPI(
+
+          "getQuestions",
+
+          {
+
+            room_id:
+              sessionMeta.roomId,
+
+            session_id:
+              sessionMeta.sessionId,
+
+            participant_id:
+              sessionMeta.participantId,
+
+            session_type:
+              sessionMeta.activityType,
+
+            stage_id:
+              backendStage
+          }
+        );
+
+    } else {
+
+      // ======================================================
+      // FREE PLAY
+      // ======================================================
+
+      remote =
+        await postGameAPI(
+
+          "startFreeGame",
+
+          {
+            stage_id: backendStage
+          }
+        );
+    }
+
+    // ========================================================
+    // VALIDATE ATTEMPT
+    // ========================================================
+
+    const attempt =
+      remote?.attempt;
+
+    if (
+
+      !attempt?.attempt_id ||
+
+      !attempt.participant_id ||
+
+      !Array.isArray(remote.questions) ||
+
+      !remote.questions.length
+
+    ) {
+
+      throw new Error(
+        "ข้อมูลรอบการเล่นไม่ครบ"
+      );
+    }
+
+    if (
+
+      String(attempt.stage_id) !==
+        backendStage ||
+
+      String(attempt.room_id) !==
+        String(
+          sessionMeta?.roomId || "FREE_PLAY"
+        ) ||
+
+      String(attempt.session_id || "") !==
+        String(
+          sessionMeta?.sessionId || ""
+        ) ||
+
+      String(attempt.session_type) !==
+        (
+          sessionMeta?.activityType || "FREE"
+        ) ||
+
+      (
+        sessionMeta &&
+
+        String(attempt.participant_id) !==
+
+        String(sessionMeta.participantId)
+      )
+
+    ) {
+
+      throw new Error(
+        "ข้อมูล Attempt ไม่ตรงกับคำขอ"
+      );
+    }
+
+    const latestUser =
+      await window.getCurrentPlayer();
+
+    if (
+
+      generation !== engineGeneration ||
+
+      latestUser?.uid !== user.uid
+
+    ) {
+
+      return false;
+    }
+
+    // ========================================================
+    // CONVERT BACKEND STAGE
+    // ========================================================
+
+    chosenStage = {
+
+      ...stage,
+
+      id: backendStage,
+
+      name:
+        stage.stage_name || backendStage,
+
+      randomize: false
+    };
+
+    // ========================================================
+    // CONVERT BACKEND QUESTIONS
+    // ========================================================
+
+    qList =
+      remote.questions.map(q => ({
+
+        id: q.question_id,
+
+        question: q.question_text,
+
+        options: [
+
+          q.option_a,
+
+          q.option_b,
+
+          q.option_c,
+
+          q.option_d
+
+        ],
+
+        image: q.image_url || "",
+
+        stars: Number(q.score) || 100,
+
+        active: true
+      }));
+
+    if (
+
+      qList.some(q => !q.id) ||
+
+      new Set(
+        qList.map(q => q.id)
+      ).size !== qList.length
+
+    ) {
+
+      throw new Error(
+        "Question ID ไม่ถูกต้อง"
+      );
+    }
+
+    // ========================================================
+    // SAVE REMOTE ATTEMPT
+    // ========================================================
+
+    Game.remoteAttemptId =
+      attempt.attempt_id;
+
+    Game.remoteOwnerUid =
+      user.uid;
+
+    Game.remoteFinalized =
+      false;
+
+    Game.remoteResult =
+      null;
+
+    Game.remoteFinishStatus =
+      null;
+
+  } catch (err) {
+
+    console.error(err);
+
+    alert(
+      "เริ่มเกมไม่ได้: " +
+      err.message
+    );
+
+    if (
+
+      sessionMeta &&
+
+      Game.state === "COUNTDOWN"
+
+    ) {
+
+      Game.state = "LOBBY";
+
+      document.getElementById(
+        "roomLobbyModal"
+      ).classList.remove("hidden");
+
+      if (
+        typeof lobbyStartedSessionId !== "undefined"
+      ) {
+
+        lobbyStartedSessionId = "";
+      }
+    }
+
+    return false;
+
+  } finally {
+
+    freeStartPending = false;
+  }
+
+  // ==========================================================
+  // SET GAME MODE
+  // ==========================================================
+
+  if (sessionMeta) {
+
+    Game.playMode =
+      "ROOM";
+
+    Game.activityType =
+      sessionMeta.activityType;
+
+    Game.roomId =
+      sessionMeta.roomId;
+
+    Game.sessionId =
+      sessionMeta.sessionId;
+
+    Game.participantId =
+      sessionMeta.participantId;
+
+  } else {
+
+    Game.playMode =
+      "FREE";
+
+    Game.activityType =
+      "FREE";
+
+    Game.roomId =
+      null;
+
+    Game.sessionId =
+      null;
+
+    Game.participantId =
+      remote.attempt.participant_id;
+  }
+
+  // ==========================================================
+  // BUILD LEVEL
+  // ==========================================================
+
+  Game.stage =
+    chosenStage;
+
+  Game.level =
+    buildStageLevel(
+      chosenStage,
+      qList
+    );
+
+  Game.elapsedTime = 0;
+
+  Game.stars = 0;
+
+  Game.hearts = 5;
+
+  Game.screenShake = 0;
+
+  Game.particles = [];
+
+  Game.showMissingBookArrow = false;
+
+  // ==========================================================
+  // RESET PLAYER
+  // ==========================================================
+
+  Game.player.x = 90;
+
+  Game.player.y =
+    Game.level.groundY -
+    Game.player.h;
+
+  Game.player.vx = 0;
+
+  Game.player.vy = 0;
+
+  Game.player.facing = 1;
+
+  Game.player.onGround = true;
+
+  Game.player.standingPlatform = null;
+
+  Game.player.coyoteTimer = 0;
+
+  Game.player.jumpBufferTimer = 0;
+
+  Game.player.anim = "idle";
+
+  Game.player.emotion = "normal";
+
+  Game.player.emotionTimer = 0;
+
+  Game.player.invulnTimer = 0;
+
+  Game.player.spawnX = 90;
+
+  Game.player.spawnY =
+    Game.level.groundY -
+    Game.player.h;
+
+  Game.camera.x = 0;
+
+  Game.camera.y = 0;
+
+  Game.state = "PLAYING";
+
+  // ==========================================================
+  // SHOW GAME SCREEN
+  // ==========================================================
+
+  document.getElementById(
+    "startScreen"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "roomLobbyModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "countdownOverlay"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "pauseModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "quizModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "angryOwlModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "gameOverModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "reviewModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "victoryModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "hudOverlay"
+  ).classList.remove("hidden");
+
+  document.getElementById(
+    "btnPauseToggle"
+  ).textContent = "⏸️";
+
+  updateTouchControlsVisibility();
+
+  updateHUD();
+
+  return true;
+}
+
+// ============================================================
+// 12. ROOM COUNTDOWN
+// ============================================================
+
+function startSynchronizedCountdown(
+  stageId,
+  sessionMeta
+) {
+
+  Game.state = "COUNTDOWN";
+
+  document.getElementById(
+    "roomLobbyModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "adminDashboardModal"
+  ).classList.add("hidden");
+
+  const overlay =
+    document.getElementById(
+      "countdownOverlay"
+    );
+
+  const labelEl =
+    document.getElementById(
+      "countdownLabel"
+    );
+
+  const numEl =
+    document.getElementById(
+      "countdownNumber"
+    );
+
+  labelEl.textContent =
+    `เตรียมตัวให้พร้อม! ${sessionMeta.activityType}-TEST กำลังจะเริ่ม`;
+
+  let count = 3;
+
+  numEl.textContent = count;
+
+  overlay.classList.remove("hidden");
+
+  sound.playTone(
+    523.25,
+    "sine",
+    0.15,
+    0.2
+  );
+
+  if (engineCountdown) {
+
+    clearInterval(engineCountdown);
+  }
+
+  const timer =
+    engineCountdown = setInterval(() => {
+
+      if (Game.state !== "COUNTDOWN") {
+
+        clearInterval(timer);
+
+        engineCountdown = null;
+
+        overlay.classList.add("hidden");
+
+        return;
+      }
+
+      count -= 1;
+
+      if (count > 0) {
+
+        numEl.textContent = count;
+
+        sound.playTone(
+          523.25,
+          "sine",
+          0.15,
+          0.2
+        );
+
+      } else if (count === 0) {
+
+        numEl.textContent = "GO!";
+
+        sound.playTone(
+          880,
+          "triangle",
+          0.25,
+          0.25
+        );
+
+      } else {
+
+        clearInterval(timer);
+
+        engineCountdown = null;
+
+        overlay.classList.add("hidden");
+
+        startStage(
+          stageId,
+          sessionMeta
+        );
+      }
+
+    }, 850);
+}
+
+// ============================================================
+// 13. PLAYER DAMAGE
+// ============================================================
+
+function damagePlayer(
+  amount,
+  reasonText,
+  respawnAtCheckpoint = false
+) {
+
+  if (
+
+    !respawnAtCheckpoint &&
+
+    Game.player.invulnTimer > 0
+
+  ) {
+
+    return;
+  }
+
+  Game.hearts =
+    Math.max(
+      0,
+      Game.hearts - amount
+    );
+
+  Game.screenShake = 0.35;
+
+  Game.player.emotion = "sad";
+
+  Game.player.emotionTimer = 2.2;
+
+  Game.player.anim = "hurt";
+
+  Game.player.invulnTimer = 1.35;
+
+  sound.hurt();
+
+  updateHUD();
+
+  if (Game.hearts <= 0) {
+
+    Game.state = "GAMEOVER";
+
+    void finishFreeSync(
+      "GAME_OVER"
+    );
+
+    sound.gameOver();
+
+    document.getElementById(
+      "gameOverModal"
+    ).classList.remove("hidden");
+
+    updateTouchControlsVisibility();
+
+    return;
+  }
+
+  showGameToast(
+    reasonText,
+    "hurt"
+  );
+
+  if (respawnAtCheckpoint) {
+
+    Game.player.x =
+      Game.player.spawnX;
+
+    Game.player.y =
+      Game.player.spawnY;
+
+    Game.player.vx = 0;
+
+    Game.player.vy = 0;
+
+  } else {
+
+    Game.player.vy = -260;
+  }
+}
+
+// ============================================================
+// 14. JUMP CONTROLS
+// ============================================================
+
+function triggerJumpPress() {
+
+  if (Game.state !== "PLAYING") {
+
+    return;
+  }
+
+  Game.keys.jumpHeld = true;
+
+  Game.player.jumpBufferTimer = 0.14;
+}
+
+function triggerJumpRelease() {
+
+  Game.keys.jumpHeld = false;
+
+  if (Game.player.vy < -180) {
+
+    Game.player.vy *= 0.55;
+  }
+}
+
+// ============================================================
+// 15. COLLISION DETECTION
+// ============================================================
+
+function aabbOverlap(a, b) {
+
+  return (
+
+    a.x < b.x + b.w &&
+
+    a.x + a.w > b.x &&
+
+    a.y < b.y + b.h &&
+
+    a.y + a.h > b.y
+  );
+}
+
+// ============================================================
+// 16. GAME UPDATE
+// ============================================================
+
+function updateGame(dt) {
+
+  if (
+
+    Game.state !== "PLAYING" ||
+
+    !Game.level
+
+  ) {
+
+    return;
+  }
+
+  Game.elapsedTime += dt;
+
+  const p = Game.player;
+
+  const lvl = Game.level;
+
+  // ==========================================================
+  // MOVING PLATFORMS
+  // ==========================================================
+
+  for (const plat of lvl.platforms) {
+
+    if (plat.type === "moving") {
+
+      plat.prevX = plat.x;
+
+      plat.x += plat.vx * dt;
+
+      if (plat.x <= plat.minX) {
+
+        plat.x = plat.minX;
+
+        plat.vx =
+          Math.abs(plat.vx);
+
+      } else if (plat.x >= plat.maxX) {
+
+        plat.x = plat.maxX;
+
+        plat.vx =
+          -Math.abs(plat.vx);
+      }
+    }
+  }
+
+  for (const book of lvl.questionBooks) {
+
+    if (
+      book.attachedPlatform &&
+      !book.collected
+    ) {
+
+      book.x =
+        book.attachedPlatform.x +
+        book.offsetX;
+    }
+  }
+
+  // ==========================================================
+  // PLAYER TIMERS
+  // ==========================================================
+
+  if (p.invulnTimer > 0) {
+
+    p.invulnTimer =
+      Math.max(
+        0,
+        p.invulnTimer - dt
+      );
+  }
+
+  if (p.emotionTimer > 0) {
+
+    p.emotionTimer -= dt;
+
+    if (p.emotionTimer <= 0) {
+
+      p.emotion = "normal";
+    }
+  }
+
+  if (Game.screenShake > 0) {
+
+    Game.screenShake =
+      Math.max(
+        0,
+        Game.screenShake - dt
+      );
+  }
+
+  if (lvl.goalDesk.owlAngryTimer > 0) {
+
+    lvl.goalDesk.owlAngryTimer =
+      Math.max(
+        0,
+        lvl.goalDesk.owlAngryTimer - dt
+      );
+  }
+
+  if (
+
+    p.onGround &&
+
+    p.standingPlatform &&
+
+    p.standingPlatform.type === "moving"
+
+  ) {
+
+    p.x +=
+
+      p.standingPlatform.x -
+
+      (
+        p.standingPlatform.prevX ??
+        p.standingPlatform.x
+      );
+  }
+
+  // ==========================================================
+  // HORIZONTAL MOVEMENT
+  // ==========================================================
+
+  const moveDir =
+
+    (Game.keys.right ? 1 : 0) -
+
+    (Game.keys.left ? 1 : 0);
+
+  if (moveDir !== 0) {
+
+    p.facing = moveDir;
+
+    p.vx +=
+      moveDir *
+      PHYSICS.ACCEL *
+      dt;
+
+    if (
+      Math.abs(p.vx) >
+      PHYSICS.MOVE_SPEED
+    ) {
+
+      p.vx =
+        moveDir *
+        PHYSICS.MOVE_SPEED;
+    }
+
+  } else {
+
+    if (
+      Math.abs(p.vx) <=
+      PHYSICS.FRICTION * dt
+    ) {
+
+      p.vx = 0;
+
+    } else {
+
+      p.vx -=
+
+        Math.sign(p.vx) *
+
+        PHYSICS.FRICTION *
+
+        dt;
+    }
+  }
+
+  // ==========================================================
+  // JUMP BUFFER
+  // ==========================================================
+
+  if (p.onGround) {
+
+    p.coyoteTimer = 0.13;
+
+  } else {
+
+    p.coyoteTimer =
+      Math.max(
+        0,
+        p.coyoteTimer - dt
+      );
+  }
+
+  if (p.jumpBufferTimer > 0) {
+
+    p.jumpBufferTimer =
+      Math.max(
+        0,
+        p.jumpBufferTimer - dt
+      );
+  }
+
+  if (
+
+    p.jumpBufferTimer > 0 &&
+
+    p.coyoteTimer > 0
+
+  ) {
+
+    p.vy =
+      PHYSICS.JUMP_VELOCITY;
+
+    p.onGround = false;
+
+    p.standingPlatform = null;
+
+    p.coyoteTimer = 0;
+
+    p.jumpBufferTimer = 0;
+
+    sound.jump();
+  }
+
+  p.x += p.vx * dt;
+
+  if (p.x < 10) {
+
+    p.x = 10;
+
+    p.vx = 0;
+  }
+
+  if (
+    p.x + p.w >
+    lvl.worldWidth - 10
+  ) {
+
+    p.x =
+      lvl.worldWidth - 10 - p.w;
+
+    p.vx = 0;
+  }
+
+  // ==========================================================
+  // GRAVITY
+  // ==========================================================
+
+  p.vy =
+    Math.min(
+
+      PHYSICS.MAX_FALL_SPEED,
+
+      p.vy +
+      PHYSICS.GRAVITY * dt
+    );
+
+  const prevBottom =
+    p.y + p.h;
+
+  p.y += p.vy * dt;
+
+  p.onGround = false;
+
+  p.standingPlatform = null;
+
+  // ==========================================================
+  // PLATFORM COLLISION
+  // ==========================================================
+
+  for (const plat of lvl.platforms) {
+
+    if (
+
+      p.x + p.w - 8 > plat.x &&
+
+      p.x + 8 < plat.x + plat.w
+
+    ) {
+
+      if (
+
+        p.vy >= 0 &&
+
+        prevBottom <= plat.y + 15 &&
+
+        p.y + p.h >= plat.y
+
+      ) {
+
+        p.y = plat.y - p.h;
+
+        p.vy = 0;
+
+        p.onGround = true;
+
+        p.standingPlatform = plat;
+      }
+    }
+  }
+
+  // ==========================================================
+  // FALL INTO PIT
+  // ==========================================================
+
+  if (p.y > lvl.groundY + 135) {
+
+    damagePlayer(
+
+      1,
+
+      "⚠️ ตกหลุม! เสียพลังชีวิต -1 ❤️ กลับสู่จุดเช็กพอยต์",
+
+      true
+    );
+  }
+
+  // ==========================================================
+  // WORM ENEMIES
+  // ==========================================================
+
+  for (const w of lvl.worms) {
+
+    w.phase += dt * 7;
+
+    w.x += w.vx * dt;
+
+    if (w.x <= w.minX) {
+
+      w.x = w.minX;
+
+      w.vx = Math.abs(w.vx);
+
+    } else if (w.x >= w.maxX) {
+
+      w.x = w.maxX;
+
+      w.vx = -Math.abs(w.vx);
+    }
+
+    const wormHitbox = {
+
+      x: w.x + 4,
+
+      y: w.y + 4,
+
+      w: w.w - 8,
+
+      h: w.h - 4
+    };
+
+    const playerHitbox = {
+
+      x: p.x + 8,
+
+      y: p.y + 8,
+
+      w: p.w - 16,
+
+      h: p.h - 10
+    };
+
+    if (
+      aabbOverlap(
+        playerHitbox,
+        wormHitbox
+      )
+    ) {
+
+      damagePlayer(
+
+        0.5,
+
+        "🐛 ชนหนอนกระดึ๊บ! เสียพลังชีวิต -0.5 ❤️",
+
+        false
+      );
+    }
+  }
+
+  // ==========================================================
+  // CHECKPOINT
+  // ==========================================================
+
+  for (const cp of lvl.checkpoints) {
+
+    if (
+      !cp.activated &&
+      aabbOverlap(p, cp)
+    ) {
+
+      cp.activated = true;
+
+      p.spawnX = cp.spawnX;
+
+      p.spawnY = cp.spawnY;
+
+      sound.checkpoint();
+
+      showGameToast(
+
+        "🚩 ถึงจุด Checkpoint",
+
+        "checkpoint"
+      );
+
+      if (Game.remoteAttemptId) {
+
+        void postGameAPI(
+
+          "saveCheckpoint",
+
+          {
+
+            ...remoteGamePayload(),
+
+            checkpoint_position: {
+
+              index:
+                lvl.checkpoints.indexOf(cp),
+
+              x: cp.spawnX,
+
+              y: cp.spawnY
+            }
+          }
+
+        ).catch(err => {
+
+          console.warn(
+            "Checkpoint sync failed",
+            err
+          );
+        });
+      }
+
+      spawnFireworks(
+        cp.x + 18,
+        cp.y + 10,
+        20
+      );
+    }
+  }
+
+  // ==========================================================
+  // QUESTION BOOKS
+  // ==========================================================
+
+  for (const book of lvl.questionBooks) {
+
+    book.bobPhase += dt * 3.5;
+
+    if (
+
+      !book.collected &&
+
+      aabbOverlap(p, book)
+
+    ) {
+
+      p.vx = 0;
+
+      openQuizModal(
+        book,
+        false
+      );
+
+      return;
+    }
+  }
+
+  // ==========================================================
+  // GOAL DESK
+  // ==========================================================
+
+  const remainingBooks =
+    lvl.questionBooks.filter(
+      b => !b.collected
+    );
+
+  if (remainingBooks.length === 0) {
+
+    Game.showMissingBookArrow = false;
+  }
+
+  if (
+    aabbOverlap(
+      p,
+      lvl.goalDesk
+    )
+  ) {
+
+    if (remainingBooks.length > 0) {
+
+      p.x =
+        lvl.goalDesk.x -
+        p.w -
+        16;
+
+      p.vx = 0;
+
+      lvl.goalDesk.owlAngryTimer = 4;
+
+      Game.showMissingBookArrow = true;
+
+      sound.angryOwl();
+
+      Game.state = "DIALOG";
+
+      document.getElementById(
+        "angryOwlText"
+      ).textContent =
+        `ฮูก! คุณยังตอบคำถามไม่ครบเลย (เหลืออีก ${remainingBooks.length} ข้อ) กรุณาย้อนกลับไปเก็บหนังสือคำถามตามลูกศรนำทางให้ครบก่อน!`;
+
+      document.getElementById(
+        "angryOwlModal"
+      ).classList.remove("hidden");
+
+      return;
+
+    } else {
+
+      handleStageCleared();
+
+      return;
+    }
+  }
+
+  // ==========================================================
+  // PLAYER ANIMATION
+  // ==========================================================
+
+  if (
+
+    p.emotionTimer > 1.7 &&
+
+    p.emotion === "sad"
+
+  ) {
+
+    p.anim = "hurt";
+
+  } else if (
+
+    p.emotionTimer > 1.8 &&
+
+    p.emotion === "happy"
+
+  ) {
+
+    p.anim = "happy";
+
+  } else if (!p.onGround) {
+
+    p.anim =
+      p.vy < 0
+        ? "jump"
+        : "fall";
+
+  } else if (
+    Math.abs(p.vx) > 220
+  ) {
+
+    p.anim = "run";
+
+    sound.stepCooldown -= dt;
+
+    if (sound.stepCooldown <= 0) {
+
+      sound.footstep();
+
+      sound.stepCooldown = 0.24;
+    }
+
+    if (Math.random() < 0.25) {
+
+      spawnRunningDust(
+        p.x + p.w / 2,
+        p.y + p.h
+      );
+    }
+
+  } else if (
+    Math.abs(p.vx) > 15
+  ) {
+
+    p.anim = "walk";
+
+    sound.stepCooldown -= dt;
+
+    if (sound.stepCooldown <= 0) {
+
+      sound.footstep();
+
+      sound.stepCooldown = 0.34;
+    }
+
+  } else {
+
+    p.anim = "idle";
+  }
+
+  // ==========================================================
+  // CAMERA
+  // ==========================================================
+
+  const viewW =
+    window.innerWidth;
+
+  const targetCamX =
+    Math.max(
+
+      0,
+
+      Math.min(
+
+        lvl.worldWidth - viewW,
+
+        p.x - viewW * 0.34
+      )
+    );
+
+  Game.camera.x +=
+
+    (targetCamX - Game.camera.x) *
+
+    Math.min(
+      1,
+      dt * 8.5
+    );
+
+  // ==========================================================
+  // PARTICLE UPDATE
+  // ==========================================================
+
+  for (
+    let i = Game.particles.length - 1;
+    i >= 0;
+    i--
+  ) {
+
+    const pt =
+      Game.particles[i];
+
+    pt.x += pt.vx * dt;
+
+    pt.y += pt.vy * dt;
+
+    pt.vy += pt.gravity * dt;
+
+    pt.life -= dt;
+
+    if (pt.life <= 0) {
+
+      Game.particles.splice(i, 1);
+    }
+  }
+
+  updateHUD();
+}
+
+// ============================================================
+// 17. KEYBOARD INPUT
+// ============================================================
+
+window.addEventListener(
+  "keydown",
+  e => {
+
+    if (
+
+      [
+        "ArrowLeft",
+        "ArrowRight",
+        "ArrowUp",
+        "Space"
+      ].includes(e.code) &&
+
+      Game.state === "PLAYING"
+
+    ) {
+
+      e.preventDefault();
+    }
+
+    if (
+
+      e.code === "ArrowLeft" ||
+
+      e.code === "KeyA"
+
+    ) {
+
+      Game.keys.left = true;
+    }
+
+    if (
+
+      e.code === "ArrowRight" ||
+
+      e.code === "KeyD"
+
+    ) {
+
+      Game.keys.right = true;
+    }
+
+    if (
+
+      e.code === "Space" ||
+
+      e.code === "ArrowUp" ||
+
+      e.code === "KeyW"
+
+    ) {
+
+      if (!e.repeat) {
+
+        triggerJumpPress();
+      }
+    }
+
+    if (
+
+      e.code === "Escape" &&
+
+      (
+        Game.state === "PLAYING" ||
+        Game.state === "PAUSED"
+      )
+
+    ) {
+
+      togglePauseGame();
+    }
+  }
+);
+
+window.addEventListener(
+  "keyup",
+  e => {
+
+    if (
+
+      e.code === "ArrowLeft" ||
+
+      e.code === "KeyA"
+
+    ) {
+
+      Game.keys.left = false;
+    }
+
+    if (
+
+      e.code === "ArrowRight" ||
+
+      e.code === "KeyD"
+
+    ) {
+
+      Game.keys.right = false;
+    }
+
+    if (
+
+      e.code === "Space" ||
+
+      e.code === "ArrowUp" ||
+
+      e.code === "KeyW"
+
+    ) {
+
+      triggerJumpRelease();
+    }
+  }
+);
+
+// ============================================================
+// 18. MOBILE TOUCH INPUT
+// ============================================================
+
+function bindHoldButton(
+  btnId,
+  onDown,
+  onUp
+) {
+
+  const el =
+    document.getElementById(btnId);
+
+  const start = e => {
+
+    e.preventDefault();
+
+    el.classList.add("pressed");
+
+    onDown();
+  };
+
+  const end = e => {
+
+    e.preventDefault();
+
+    el.classList.remove("pressed");
+
+    onUp();
+  };
+
+  el.addEventListener(
+    "touchstart",
+    start,
+    { passive: false }
+  );
+
+  el.addEventListener(
+    "touchend",
+    end,
+    { passive: false }
+  );
+
+  el.addEventListener(
+    "touchcancel",
+    end,
+    { passive: false }
+  );
+
+  el.addEventListener(
+    "mousedown",
+    start
+  );
+
+  el.addEventListener(
+    "mouseup",
+    end
+  );
+
+  el.addEventListener(
+    "mouseleave",
+    end
+  );
+}
+
+bindHoldButton(
+
+  "touchLeft",
+
+  () => {
+
+    Game.keys.left = true;
+  },
+
+  () => {
+
+    Game.keys.left = false;
+  }
+);
+
+bindHoldButton(
+
+  "touchRight",
+
+  () => {
+
+    Game.keys.right = true;
+  },
+
+  () => {
+
+    Game.keys.right = false;
+  }
+);
+
+bindHoldButton(
+
+  "touchJump",
+
+  () => {
+
+    triggerJumpPress();
+  },
+
+  () => {
+
+    triggerJumpRelease();
+  }
+);
+
+// ============================================================
+// 19. PAUSE GAME
+// ============================================================
+
+function togglePauseGame() {
+
+  if (Game.state === "PLAYING") {
+
+    Game.state = "PAUSED";
+
+    document.getElementById(
+      "btnPauseToggle"
+    ).textContent = "▶️";
+
+    document.getElementById(
+      "pauseModal"
+    ).classList.remove("hidden");
+
+  } else if (Game.state === "PAUSED") {
+
+    Game.state = "PLAYING";
+
+    document.getElementById(
+      "btnPauseToggle"
+    ).textContent = "⏸️";
+
+    document.getElementById(
+      "pauseModal"
+    ).classList.add("hidden");
+  }
+}
+
+document.getElementById(
+  "btnPauseToggle"
+).addEventListener(
+  "click",
+  togglePauseGame
+);
+
+document.getElementById(
+  "btnResumeGame"
+).addEventListener(
+  "click",
+  togglePauseGame
+);
+
+// ============================================================
+// 20. RESTART GAME
+// ============================================================
+
+let freeExitPending = false;
+async function cancelCurrentFreeAttempt() {
+  if (!Game.remoteAttemptId || Game.remoteFinalized) return true;
+  if (Game.playMode !== "FREE" || freeExitPending || Game.remoteFinishPending || freeStartPending || (typeof quizSubmitting !== "undefined" && quizSubmitting)) return false;
+  if (!confirm("ยกเลิกรอบนี้? คะแนนรอบนี้จะไม่ถูกบันทึกในอันดับ")) return false;
+  freeExitPending=true;
+  try {
+    const player=await window.getCurrentPlayer();
+    if (!player || player.uid!==Game.remoteOwnerUid) throw new Error("บัญชีผู้เล่นเปลี่ยนไป");
+    const result=await postGameAPI("cancelFreeGame",{attempt_id:Game.remoteAttemptId});
+    if(result?.attempt_status!=="CANCELLED") throw new Error("ยืนยันการยกเลิกไม่สำเร็จ");
+    Game.remoteFinalized=true;
+    return true;
+  } catch(error) { alert(error.message || "ยกเลิกรอบไม่สำเร็จ กรุณาลองใหม่"); return false; }
+  finally { freeExitPending=false; }
+}
+
+document.getElementById(
+  "btnRestartGame"
+).addEventListener(
+  "click",
+  async () => {
+
+    if (Game.playMode === "ROOM") {
+
+      alert(
+        "รอบอบรมไม่สามารถเริ่มใหม่ได้เอง"
+      );
+
+      return;
+    }
+
+    if (freeExitPending || freeStartPending) return;
+    if (Game.stage) {
+      if (Game.remoteAttemptId && !Game.remoteFinalized && !Game.remoteFinishStatus && !await cancelCurrentFreeAttempt()) return;
+      startStage(
+
+        Game.stage.id,
+
+        Game.playMode === "ROOM"
+
+          ? {
+
+              activityType:
+                Game.activityType,
+
+              roomId:
+                Game.roomId,
+
+              sessionId:
+                Game.sessionId,
+
+              participantId:
+                Game.participantId
+            }
+
+          : null
+      );
+    }
+  }
+);
+
+document.getElementById(
+  "btnPauseRestart"
+).addEventListener(
+  "click",
+  () => {
+
+    document.getElementById(
+      "btnRestartGame"
+    ).click();
+  }
+);
+
+// ============================================================
+// 21. RETURN TO HOME MENU
+// ============================================================
+
+async function returnToHomeMenu() {
+  if (freeExitPending || freeStartPending) return;
+
+  if (Game.remoteFinishPending) {
+
+    alert(
+      "กรุณารอบันทึกผล"
+    );
+
+    return;
+  }
+
+  if (
+
+    Game.remoteAttemptId &&
+
+    !Game.remoteFinalized
+
+  ) {
+
+    if (!Game.remoteFinishStatus) {
+
+      if (Game.playMode !== "FREE") { alert("กรุณาเล่นรอบอบรมให้จบก่อนออกจากเกม"); return; }
+      if (!await cancelCurrentFreeAttempt()) return;
+    }
+
+    if (
+      !Game.remoteFinalized &&
+      !await finishFreeSync(
+        Game.remoteFinishStatus
+      )
+
+    ) {
+
+      return;
+    }
+  }
+
+  engineGeneration++;
+
+  if (engineCountdown) {
+
+    clearInterval(engineCountdown);
+  }
+
+  engineCountdown = null;
+
+  document.getElementById(
+    "countdownOverlay"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "quizModal"
+  ).classList.add("hidden");
+
+  Game.remoteAttemptId = null;
+
+  Game.remoteOwnerUid = null;
+
+  Game.keys.jumpHeld = false;
+
+  Game.state = "MENU";
+
+  Game.keys.left = false;
+
+  Game.keys.right = false;
+
+  document.getElementById(
+    "hudOverlay"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "roomLobbyModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "pauseModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "gameOverModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "reviewModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "victoryModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "angryOwlModal"
+  ).classList.add("hidden");
+
+  document.getElementById(
+    "startScreen"
+  ).classList.remove("hidden");
+
+  updateTouchControlsVisibility();
+
+  populateStartStageDropdown();
+
+  validateStartInputs();
+}
+
+// ============================================================
+// 22. HOME BUTTONS
+// ============================================================
+
+document.getElementById(
+  "btnPauseHome"
+).addEventListener(
+  "click",
+  returnToHomeMenu
+);
+
+document.getElementById(
+  "btnGameOverHome"
+).addEventListener(
+  "click",
+  returnToHomeMenu
+);
+
+document.getElementById(
+  "btnVictoryHome"
+).addEventListener(
+  "click",
+  returnToHomeMenu
+);
+
+document.getElementById(
+  "btnLeaveLobby"
+).addEventListener(
+  "click",
+  returnToHomeMenu
+);
+
+// ============================================================
+// 23. RETRY GAME
+// ============================================================
+
+document.getElementById(
+  "btnGameOverRetry"
+).addEventListener(
+  "click",
+  () => {
+
+    document.getElementById(
+      "btnRestartGame"
+    ).click();
+  }
+);
+
+// ============================================================
+// 24. NEXT STAGE
+// ============================================================
+
+document.getElementById(
+  "btnVictoryNextStage"
+).addEventListener(
+  "click",
+  e => {
+
+    const nextId =
+      e.currentTarget.dataset.nextStageId;
+
+    if (nextId) {
+
+      startStage(nextId);
+    }
+  }
+);
+
+// ============================================================
+// 25. ANGRY OWL DIALOG
+// ============================================================
+
+document.getElementById(
+  "btnCloseAngryOwl"
+).addEventListener(
+  "click",
+  () => {
+
+    document.getElementById(
+      "angryOwlModal"
+    ).classList.add("hidden");
+
+    Game.state = "PLAYING";
+  }
+);
+
+// ============================================================
+// 26. REMOTE ROOM CONFIGURATION
+// ============================================================
+
+// เปิดใช้งานหลังจาก quiz.js และ leaderboard.js
+// รองรับ Remote Room Actions เรียบร้อยแล้ว
+
+window.questRemoteRoomReady = false;
+
+// ============================================================
+// END OF GAME-ENGINE.JS
+// ============================================================

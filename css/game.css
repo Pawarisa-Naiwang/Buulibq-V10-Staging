@@ -1,0 +1,27 @@
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+
+.touch-btn {
+  backdrop-filter: blur(8px);
+  transition: transform 0.08s ease, background-color 0.08s ease;
+}
+.touch-btn:active, .touch-btn.pressed {
+  transform: scale(0.92);
+  background-color: rgba(250, 204, 21, 0.6) !important;
+}
+
+
+@keyframes pulseScale {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+.animate-pulse-scale {
+  animation: pulseScale 0.85s ease-in-out infinite;
+}
+
+
