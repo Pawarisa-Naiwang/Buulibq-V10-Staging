@@ -748,7 +748,8 @@ async function adminMutation(
   container,
   requestId,
   operation,
-  confirmation = ""
+  confirmation = "",
+  refreshOnFailure = false
 ) {
   requireBackendAdmin();
 
@@ -801,7 +802,7 @@ async function adminMutation(
   }
 
   if (
-    success &&
+    (success || refreshOnFailure) &&
     adminIsCurrent(container, requestId)
   ) {
     await renderAdminTabContent();
@@ -1484,7 +1485,7 @@ async function renderBackendActivityControl(
             container,
             requestId,
             () => AdminAPI.pauseActivity(payload),
-            "ต้องการพักกิจกรรมหรือไม่?"
+            "ต้องการพักกิจกรรมหรือไม่?", true
           )
         )
       );
@@ -1496,7 +1497,7 @@ async function renderBackendActivityControl(
           adminMutation(
             container,
             requestId,
-            () => AdminAPI.resumeActivity(payload)
+            () => AdminAPI.resumeActivity(payload), "", true
           )
         )
       );
@@ -1508,7 +1509,7 @@ async function renderBackendActivityControl(
           container,
           requestId,
           () => AdminAPI.cancelActivity(payload),
-          "ยืนยันการยกเลิกกิจกรรมนี้?"
+          "ยืนยันการยกเลิกกิจกรรมนี้?", true
         )
       )
     );

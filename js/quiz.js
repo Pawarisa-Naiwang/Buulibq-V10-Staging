@@ -1059,18 +1059,22 @@ async function submitQuizAnswer(
   // Firebase Token ถูกแนบโดย postGameAPI()
   // ไม่ส่งเฉลยหรือคะแนนที่คำนวณเอง
 
-  const result =
-    await postGameAPI(
-
-      action,
-
-      payload
-    );
-
+  let result;
+  const originalAttempt = Game.remoteAttemptId;
+  for (let retry = 0; ; retry++) {
+    try { result = await postGameAPI(action, payload); break; }
+    catch (error) {
+      if (action !== "submitAnswer" || retry >= 2 || !/\(Lock Timeout\)/.test(String(error.message))) throw error;
+      await new Promise(resolve => setTimeout(resolve, 500 * (retry + 1) + Math.random() * 700));
+      if (Game.remoteAttemptId !== originalAttempt || Game.playMode !== "ROOM") throw error;
+      await verifyQuizAccount();
+    }
+  }
   return normalizeQuizAnswerResult(
     result
   );
 }
+
 
 // ============================================================
 // 14. HANDLE CORRECT ANSWER
