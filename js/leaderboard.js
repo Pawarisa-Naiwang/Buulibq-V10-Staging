@@ -733,6 +733,7 @@ function openBackendReviewModal() {
   Game.state = "REVIEW";
 
   updateReviewStarsUI(5);
+  lbSetHidden("btnSkipReview", true);
 
   const comment =
     lbElement("reviewCommentInput");
@@ -1091,28 +1092,10 @@ async function submitBackendReview() {
     return;
   }
 
-  if (!comment) {
-
-    showReviewError(
-      "กรุณากรอกความคิดเห็น"
-    );
-
-    return;
-  }
-
   if (comment.length > 1000) {
 
     showReviewError(
       "ความคิดเห็นต้องไม่เกิน 1,000 ตัวอักษร"
-    );
-
-    return;
-  }
-
-  if (/^[=+\-@]/.test(comment)) {
-
-    showReviewError(
-      "กรุณาเริ่มความคิดเห็นด้วยข้อความทั่วไป"
     );
 
     return;
@@ -1204,20 +1187,7 @@ async function submitBackendReview() {
       return;
     }
 
-    await verifyLeaderboardAccount();
-
-    if (
-      attemptId !== Game.remoteAttemptId
-    ) {
-
-      return;
-    }
-
-    lbSetHidden(
-      "reviewModal",
-      true
-    );
-
+    // API already verifies the account before and after the request.
     await showVictorySummaryModal(
       victoryFinalTime
     );
@@ -1231,6 +1201,8 @@ async function submitBackendReview() {
       error?.message
     );
 
+    if (attemptId !== Game.remoteAttemptId || Game.state !== "REVIEW") return;
+    if (Game.playMode === "ROOM" && Game.activityType === "POST") lbSetHidden("btnSkipReview", false);
     showReviewError(
 
       "บันทึกแบบประเมินไม่สำเร็จ: " +
@@ -1245,6 +1217,12 @@ async function submitBackendReview() {
     setReviewBusy(false);
   }
 }
+
+lbElement("btnSkipReview")?.addEventListener("click", async () => {
+  if (reviewSubmitting || Game.state !== "REVIEW" || !Game.remoteFinalized || Game.playMode !== "ROOM" || Game.activityType !== "POST") return;
+  if (!confirm("ไปดูคะแนนโดยไม่ยืนยันการบันทึกแบบประเมิน?")) return;
+  try { await showVictorySummaryModal(victoryFinalTime); } catch (error) { showReviewError(error.message); }
+});
 
 lbElement(
   "btnSubmitReview"

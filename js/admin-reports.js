@@ -399,6 +399,8 @@
           : "-"
       ],
 
+      ["PRE เฉลี่ย (เฉพาะผู้สอบครบ)", reportNumber(summary.paired_avg_pre, 2)],
+      ["POST เฉลี่ย (เฉพาะผู้สอบครบ)", reportNumber(summary.paired_avg_post, 2)],
       [
         "พัฒนาการเฉลี่ยรายคู่",
         Number(summary.paired_completed_count) > 0
@@ -1500,6 +1502,15 @@
     renderBackendAdminReports
 
   );
+
+  window.selectAdminReportRoom = roomId => {
+    ReportState.roomId = String(roomId);
+    ReportState.preSessionId = "";
+    ReportState.postSessionId = "";
+    ReportState.search = "";
+    ReportState.filter = "ALL";
+    ReportState.generation++;
+  };
 
   window.renderBackendAdminReports =
     renderBackendAdminReports;

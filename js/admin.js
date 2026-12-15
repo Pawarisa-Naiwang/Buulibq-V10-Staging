@@ -1272,6 +1272,11 @@ async function renderBackendRoomManagement(
           openAdminDashboard("players");
         }
       ),
+      adminGrayButton("คะแนน PRE / POST", () => {
+        adminSelectedRoomId = room.room_id;
+        window.selectAdminReportRoom(room.room_id);
+        openAdminDashboard("reports");
+      }),
       adminGrayButton("แก้ไข", () => {
         adminRenderRoomEditor(
           editor,
