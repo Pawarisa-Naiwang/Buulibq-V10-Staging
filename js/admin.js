@@ -2293,10 +2293,63 @@ async function renderBackendAdminQuestions(
     })
   );
 
+   const importFile = document.createElement('input');
+  importFile.type = 'file';
+  importFile.accept = '.json,application/json';
+  const importNotice = createAdminUIElement('p', 'text-sm font-bold text-slate-700', 'เลือกไฟล์ JSON เพื่อนำเข้าด่าน ' + stage.stage_id);
+  const saveImport = adminGreenButton('นำเข้าและบันทึก JSON', async () => {
+    if (saveImport.disabled || AdminState.busy) return;
+    saveImport.disabled = true;
+    importFile.disabled = true;
+    try {
+      const file = importFile.files[0];
+      if (!file || !/\.json$/i.test(file.name) || file.size > 2000000) throw new Error('เลือกไฟล์ JSON ไม่เกิน 2 MB');
+      const doc = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
+      const rows = Array.isArray(doc) ? doc : doc?.questions;
+      if (!Array.isArray(rows) || !rows.length || rows.length > 5000) throw new Error('ต้องมีคำถาม 1–5000 ข้อ');
+      const now = new Date().toISOString();
+      const normalized = rows.map((q, i) => {
+        if (!q || typeof q !== 'object') throw new Error('คำถามข้อ ' + (i+1) + ' ไม่ถูกต้อง');
+        const opts = Array.isArray(q.options) ? q.options : Array.isArray(q.choices) ? q.choices : [q.option_a,q.option_b,q.option_c,q.option_d];
+        const text = v => typeof v === 'string' ? v.trim() : '';
+        const choices = opts.map(text);
+        const question = text(q.question_text ?? q.question);
+        const index = q.correctAnswerIndex;
+        if (index !== undefined && (!Number.isInteger(index) || index < 0 || index > 3)) throw new Error('ข้อ '+(i+1)+': correctAnswerIndex ต้องเป็น 0–3');
+        const raw = text(q.correct_answer ?? q.answer ?? (index === undefined ? '' : 'ABCD'[index]));
+        const letter = raw.toUpperCase();
+        const answer = /^[A-D]$/.test(letter) ? letter : choices.includes(raw) ? 'ABCD'[choices.indexOf(raw)] : '';
+        if (!question || choices.length !== 4 || choices.some(v=>!v) || new Set(choices.map(v=>v.normalize('NFKC').toLowerCase())).size !== 4 || !answer) throw new Error('ข้อ '+(i+1)+': ตรวจสอบคำถาม ตัวเลือก 4 ข้อ และเฉลย A–D');
+        return {question_id:'QST_'+crypto.randomUUID(),stage_id:String(stage.stage_id),question_text:question,option_a:choices[0],option_b:choices[1],option_c:choices[2],option_d:choices[3],correct_answer:answer,explanation:text(q.explanation),score:Number(q.score ?? 100),sort_order:Math.max(0,...questions.map(v=>Number(v.sort_order)||0))+i+1,is_active:q.is_active == null ? true : adminIsTrue(q.is_active),image_url:text(q.image_url),image_id:q.image_id ?? null,created_at:now,updated_at:now};
+      });
+      normalized.forEach(q => adminValidateQuestion(q));
+      const payload = {schema_version:'1.0.0',questions:normalized,mode:'APPEND',stage_id:String(stage.stage_id)};
+      importNotice.textContent = 'กำลังตรวจสอบไฟล์และเชื่อมต่อระบบ...';
+      let preview;
+      try { await adminEnsureStageEditable(stage.stage_id); preview = adminUnwrap(await AdminAPI.previewQuestionsImport(payload)); }
+      catch(e) { throw new Error('ตรวจสอบก่อนนำเข้าไม่สำเร็จ: '+e.message); }
+      if (!adminIsCurrent(container, requestId)) return;
+      if (!preview || !Number.isInteger(preview.added) || !preview.expected_version || !preview.preview_hash) throw new Error('ผล Preview ไม่ถูกต้อง');
+      if (!window.confirm('เพิ่ม '+preview.added+' ข้อในด่าน '+stage.stage_id+' โดยไม่ลบคำถามเดิม ยืนยันหรือไม่?')) { importNotice.textContent='ยกเลิกการนำเข้า'; return; }
+      importNotice.textContent='กำลังบันทึกคำถาม...';
+      const ok = await adminMutation(container,requestId,async()=>{
+        await adminEnsureStageEditable(stage.stage_id);
+        const result=adminUnwrap(await AdminAPI.importQuestionsJSON({...payload,expected_version:preview.expected_version,preview_hash:preview.preview_hash,confirmed:true}));
+        window.alert('บันทึกสำเร็จ: '+result.added+' ข้อ');
+      });
+      if (!ok) importNotice.textContent='ยังไม่ยืนยันการบันทึก กรุณารีเฟรชตรวจสอบก่อนลองใหม่';
+    } catch(e) { importNotice.textContent=e.message; window.alert(e.message); }
+    finally { saveImport.disabled=false; importFile.disabled=false; }
+  });
+  saveImport.disabled = true;
+  importFile.addEventListener('change',()=>{saveImport.disabled=!importFile.files.length;importNotice.textContent=importFile.files.length?'เลือกไฟล์แล้ว: '+importFile.files[0].name:'ยังไม่ได้เลือกไฟล์';});
+  toolbar.append(importFile,saveImport,importNotice);
+
+  {
   const importFile = document.createElement('input'); importFile.type='file';importFile.accept='.json,application/json';
   const importMode=adminSelect(['APPEND','MERGE','REPLACE_STAGE','REPLACE_ALL'].map(value=>({value,label:value})), 'APPEND');
   const exportScope=adminSelect([{value:'STAGE',label:'ด่านนี้'},{value:'ALL',label:'ทั้งหมด'}],'STAGE');
-  toolbar.append(importFile,importMode,adminGrayButton('Import JSON',async()=>{
+  toolbar.append(importFile,importMode,adminGrayButton('Import JSON (ขั้นสูง)',async()=>{
     try {
       const file=importFile.files[0];if(!file||!file.name.toLowerCase().endsWith('.json')||file.size>2000000)throw new Error('เลือกไฟล์ JSON ไม่เกิน 2 MB');
       const doc=JSON.parse(await file.text());
@@ -2308,6 +2361,9 @@ async function renderBackendAdminQuestions(
   }),exportScope,adminGrayButton('Export JSON',async()=>{
     try{const doc=await AdminAPI.exportQuestionsJSON(exportScope.value==='STAGE'?{stage_id:stage.stage_id}:{});const url=URL.createObjectURL(new Blob([JSON.stringify(doc,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='buulibq-questions-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){alert(e.message);}
   }));
+
+  }
+
 
   const activeCount = questions.filter(
     q => adminIsTrue(q.is_active)
