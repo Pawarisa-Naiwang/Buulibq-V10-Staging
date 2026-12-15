@@ -35,6 +35,7 @@ const PLAYER_API_ACTIONS = new Set([
   // PLAYER ACCOUNT
 
   "playerAccount",
+  "recordPlayerLogin",
 
   // FREE PLAY
 
@@ -48,6 +49,7 @@ const PLAYER_API_ACTIONS = new Set([
   "checkRoomPin",
   "joinRoom",
   "getPlayerStatus",
+  "getLobbySnapshot",
   "updateHeartbeat",
   "reconnectPlayer",
   "getPlayerProgress",

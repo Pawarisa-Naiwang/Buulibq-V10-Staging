@@ -25,6 +25,9 @@ let currentLobbyStage = null;
 let claimingName = false;
 
 let lobbyPollingTimer = null;
+let hybridUnsubscribe = null;
+let hybridPending = false;
+let hybridRefreshTimer = null;
 let lobbyHeartbeatTimer = null;
 
 let lobbyPollingBusy = false;
@@ -1538,19 +1541,16 @@ async function refreshLobbyUI() {
     const payload =
       getLobbyPayload();
 
-    const [
-
-      status,
-
-      progress
-
-    ] = await Promise.all([
-
-      fetchPlayerStatus(payload),
-
-      fetchPlayerProgress(payload)
-
-    ]);
+    let status, progress;
+    try {
+      const snapshot = await postGameAPI("getLobbySnapshot", payload);
+      if (!snapshot?.status || !snapshot?.progress) throw new Error("Invalid lobby snapshot");
+      ({status, progress} = snapshot);
+    } catch (error) {
+      // Older staging backend remains compatible.
+      if (!/unknown|disabled/i.test(String(error?.message))) throw error;
+      [status, progress] = await Promise.all([fetchPlayerStatus(payload),fetchPlayerProgress(payload)]);
+    }
 
     if (
 
@@ -1666,6 +1666,7 @@ async function refreshLobbyUI() {
     ) {
 
       lobbyPollingBusy = false;
+      if (hybridPending) { hybridPending = false; refreshLobbyUI(); }
     }
   }
 }
@@ -1745,6 +1746,20 @@ function startLobbyPolling() {
   refreshLobbyUI();
 
   sendLobbyHeartbeat();
+  const generation = lobbyGeneration;
+  import('./hybrid-realtime.js').then(module => {
+    if (generation !== lobbyGeneration) return;
+    hybridUnsubscribe = module.subscribeLobbySignal(() => {
+      if (generation !== lobbyGeneration || Game.state !== "LOBBY") return;
+      if (hybridRefreshTimer !== null) return;
+      hybridRefreshTimer = setTimeout(() => {
+        hybridRefreshTimer = null;
+        if (generation !== lobbyGeneration || Game.state !== "LOBBY") return;
+        if (lobbyPollingBusy) hybridPending = true;
+        else refreshLobbyUI();
+      }, 100 + Math.floor(Math.random()*500));
+    });
+  }).catch(() => {});
 
   lobbyPollingTimer =
     setInterval(
@@ -1786,6 +1801,11 @@ function startLobbyPolling() {
 function stopLobbyPolling() {
 
   lobbyGeneration++;
+  if (hybridUnsubscribe) hybridUnsubscribe();
+  hybridUnsubscribe = null;
+  if (hybridRefreshTimer !== null) clearTimeout(hybridRefreshTimer);
+  hybridRefreshTimer = null;
+  hybridPending = false;
 
   if (lobbyPollingTimer !== null) {
 

@@ -1116,7 +1116,7 @@ async function submitBackendReview() {
 
     (
       !Game.roomId ||
-      !Game.sessionId
+      !Game.remoteAttemptId
     )
 
   ) {
@@ -1125,6 +1125,7 @@ async function submitBackendReview() {
       "ข้อมูลห้องกิจกรรมไม่ครบถ้วน"
     );
 
+    lbSetHidden("btnSkipReview", false);
     return;
   }
 

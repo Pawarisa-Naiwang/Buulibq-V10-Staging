@@ -146,7 +146,7 @@
     }
 
     return (number > 0 ? "+" : "") +
-      reportNumber(number, 2);
+      reportNumber(number, 2) + " pp";
 
   }
 
@@ -557,7 +557,7 @@
       createAdminUIElement(
         "p",
         "text-sm text-slate-700",
-        "คะแนนเต็มตามค่าที่ตั้งไว้: " +
+        "คะแนนเต็มตามชุดสอบ (หรือค่าตั้งเดิมหากไม่มี Snapshot): " +
         reportNumber(summary.max_possible_score)
       ),
 
@@ -1443,7 +1443,7 @@
         reportNumber(null) === "-",
 
       positiveDifference:
-        reportDifference(100) === "+100.00",
+        reportDifference(100) === "+100.00 pp",
 
       passingStatus:
         reportPassStatus({

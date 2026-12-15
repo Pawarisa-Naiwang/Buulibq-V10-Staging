@@ -508,6 +508,8 @@ function renderHeartsHUD() {
 
   container.innerHTML = "";
 
+  container.hidden = Game.activityType === "PRE";
+  if (Game.activityType === "PRE") return;
   for (let i = 1; i <= Game.maxHearts; i++) {
 
     const span =
@@ -1522,7 +1524,7 @@ function damagePlayer(
   Game.hearts =
     Math.max(
       0,
-      Game.hearts - amount
+      Game.hearts - (Game.activityType === "PRE" ? 0 : amount)
     );
 
   Game.screenShake = 0.35;
@@ -2569,7 +2571,7 @@ let freeExitPending = false;
 async function cancelCurrentFreeAttempt() {
   if (!Game.remoteAttemptId || Game.remoteFinalized) return true;
   if (Game.playMode !== "FREE" || freeExitPending || Game.remoteFinishPending || freeStartPending || (typeof quizSubmitting !== "undefined" && quizSubmitting)) return false;
-  if (!confirm("ยกเลิกรอบนี้? คะแนนรอบนี้จะไม่ถูกบันทึกในอันดับ")) return false;
+
   freeExitPending=true;
   try {
     const player=await window.getCurrentPlayer();

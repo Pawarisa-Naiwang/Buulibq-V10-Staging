@@ -74,6 +74,7 @@ function createAdminActionButton(label, callback, className = "") {
 
   button.addEventListener("click", async () => {
     try {
+      if (/^รีเฟรช/.test(label) && !window.confirm("แน่ใจหรือไม่ว่าคุณจะรีเฟรชหน้านี้? ข้อมูลที่ยังไม่ได้บันทึกจะหายไป")) return;
       await callback();
     } catch (error) {
       window.alert(error.message || "เกิดข้อผิดพลาด");
@@ -1050,6 +1051,10 @@ async function renderBackendAdminOverview(
     adminHeading("Dashboard Overview"),
     grid,
     shortcuts,
+    adminHeading("ประวัติการเข้าสู่ระบบ Admin"),
+    adminTable(["วันเวลา", "Admin"], (data.admin_login_logs || []).map(x=>[formatAdminDate(x.created_at),x.admin_id])),
+    adminHeading("ประวัติการเข้าสู่ระบบผู้เล่น"),
+    adminTable(["วันเวลา", "บัญชีผู้เล่น"], (data.player_login_logs || []).map(x=>[formatAdminDate(x.created_at),x.participant_id])),
     adminHeading("กิจกรรมล่าสุด"),
     adminTable(
       ["วันเวลา", "Admin", "คำสั่ง", "รายละเอียด"],
@@ -2297,7 +2302,7 @@ async function renderBackendAdminQuestions(
   importFile.type = 'file';
   importFile.accept = '.json,application/json';
   const importNotice = createAdminUIElement('p', 'text-sm font-bold text-slate-700', 'เลือกไฟล์ JSON เพื่อนำเข้าด่าน ' + stage.stage_id);
-  const saveImport = adminGreenButton('นำเข้าและบันทึก JSON', async () => {
+  const saveImport = adminGreenButton('บันทึกไฟล์', async () => {
     if (saveImport.disabled || AdminState.busy) return;
     saveImport.disabled = true;
     importFile.disabled = true;
@@ -2343,26 +2348,16 @@ async function renderBackendAdminQuestions(
   });
   saveImport.disabled = true;
   importFile.addEventListener('change',()=>{saveImport.disabled=!importFile.files.length;importNotice.textContent=importFile.files.length?'เลือกไฟล์แล้ว: '+importFile.files[0].name:'ยังไม่ได้เลือกไฟล์';});
-  toolbar.append(importFile,saveImport,importNotice);
+  importFile.hidden = true;
+  const fileActions = createAdminUIElement("div", "flex flex-wrap items-center gap-2");
+  fileActions.append(importFile, adminGrayButton("Import JSON", () => importFile.click()));
+  toolbar.append(fileActions, importNotice);
 
-  {
-  const importFile = document.createElement('input'); importFile.type='file';importFile.accept='.json,application/json';
-  const importMode=adminSelect(['APPEND','MERGE','REPLACE_STAGE','REPLACE_ALL'].map(value=>({value,label:value})), 'APPEND');
   const exportScope=adminSelect([{value:'STAGE',label:'ด่านนี้'},{value:'ALL',label:'ทั้งหมด'}],'STAGE');
-  toolbar.append(importFile,importMode,adminGrayButton('Import JSON (ขั้นสูง)',async()=>{
-    try {
-      const file=importFile.files[0];if(!file||!file.name.toLowerCase().endsWith('.json')||file.size>2000000)throw new Error('เลือกไฟล์ JSON ไม่เกิน 2 MB');
-      const doc=JSON.parse(await file.text());
-      const payload={schema_version:doc.schema_version,questions:doc.questions,mode:importMode.value,stage_id:stage.stage_id};
-      const result=await AdminAPI.previewQuestionsImport(payload);
-      if(!confirm(`เพิ่ม ${result.added} / อัปเดต ${result.updated} / นำออก ${result.removed} / ข้าม ${result.skipped}\nยืนยันนำเข้า?`))return;
-      await adminMutation(container,requestId,async()=>{const committed=await AdminAPI.importQuestionsJSON({...payload,expected_version:result.expected_version,preview_hash:result.preview_hash,confirmed:true});alert('นำเข้าสำเร็จ: '+committed.content_version);});
-    } catch(e){alert(e.message);}
-  }),exportScope,adminGrayButton('Export JSON',async()=>{
-    try{const doc=await AdminAPI.exportQuestionsJSON(exportScope.value==='STAGE'?{stage_id:stage.stage_id}:{});const url=URL.createObjectURL(new Blob([JSON.stringify(doc,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='buulibq-questions-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){alert(e.message);}
+  fileActions.append(exportScope,adminGrayButton('Export JSON',async()=>{
+    try{const doc=adminUnwrap(await AdminAPI.exportQuestionsJSON(exportScope.value==='STAGE'?{stage_id:stage.stage_id}:{}));const url=URL.createObjectURL(new Blob([JSON.stringify(doc,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='buulibq-questions-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){alert(e.message);}
   }));
-
-  }
+  fileActions.append(saveImport);
 
 
   const activeCount = questions.filter(

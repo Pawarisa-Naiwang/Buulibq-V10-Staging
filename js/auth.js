@@ -6,7 +6,7 @@ import {
   signInWithPopup,
   signOut,
   setPersistence,
-  inMemoryPersistence,
+  browserSessionPersistence,
   onAuthStateChanged,
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 
@@ -31,6 +31,7 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
+export { app, auth };
 
 const GOOGLE_PROVIDER = "google.com";
 
@@ -177,6 +178,9 @@ window.loginWithGoogle = async function () {
       nicknameOwnerUid = player.uid;
     }
 
+    if (typeof postGameAPI === "function") {
+      try { await postGameAPI("recordPlayerLogin", {}); } catch (e) { console.warn("Login log unavailable", e.message); }
+    }
     return player;
   })();
 
