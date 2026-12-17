@@ -29,6 +29,7 @@ function mainLoop(timestamp) {
   globalTime += dt;
 
   renderStartPreview(dt);
+  if (typeof tickPlayClock === "function") tickPlayClock();
   updateGame(dt);
   renderGameWorld(globalTime);
 
@@ -372,7 +373,7 @@ function initPlayerLoginUI() {
 
         🔒 ไม่ต้องสมัครสมาชิกเพิ่มเติม<br>
         สามารถเปลี่ยนชื่อเล่นได้ภายหลัง<br>
-        ระบบจะไม่จดจำการเข้าสู่ระบบถาวร
+        รีเฟรชหน้านี้แล้วจะยังอยู่ที่เดิม
 
       </p>
 
@@ -1234,6 +1235,10 @@ function initPlayerLoginUI() {
       if (user) {
 
         await completeLogin(user);
+
+        if (typeof restoreRememberedPlace === "function") {
+          await restoreRememberedPlace();
+        }
 
       } else {
 

@@ -311,6 +311,8 @@ const Game = {
   level: null,
 
   elapsedTime: 0,
+  playClockStart: 0,
+  playClockOffset: 0,
   stars: 0,
   hearts: 5,
   maxHearts: 5,
@@ -501,6 +503,40 @@ function showGameToast(
 // 6. HEARTS HUD
 // ============================================================
 
+function playIsAssessment() {
+  return Game.activityType === "PRE" || Game.activityType === "POST";
+}
+
+function formatPlayClock(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const remaining = total % 60;
+  const clock = String(minutes).padStart(2, "0") + ":" + String(remaining).padStart(2, "0");
+  return hours > 0 ? hours + ":" + clock : clock;
+}
+
+function beginPlayClock(startedAt) {
+  const started = Date.parse(startedAt || "");
+  const elapsed = Number.isFinite(started) ? (Date.now() - started) / 1000 : 0;
+  Game.playClockStart = Date.now();
+  Game.playClockOffset = elapsed >= 0 && elapsed <= 12 * 3600 ? elapsed : 0;
+  Game.elapsedTime = Game.playClockOffset;
+}
+
+function currentPlaySeconds() {
+  if (!Game.playClockStart) return Game.elapsedTime || 0;
+  return Game.playClockOffset + (Date.now() - Game.playClockStart) / 1000;
+}
+
+function tickPlayClock() {
+  if (Game.state !== "PLAYING" && Game.state !== "QUIZ") return;
+  if (!playIsAssessment() && Game.state === "PAUSED") return;
+  Game.elapsedTime = currentPlaySeconds();
+  const timer = document.getElementById("hudTimer");
+  if (timer) timer.textContent = formatPlayClock(Game.elapsedTime);
+}
+
 function renderHeartsHUD() {
 
   const container =
@@ -508,8 +544,8 @@ function renderHeartsHUD() {
 
   container.innerHTML = "";
 
-  container.hidden = Game.activityType === "PRE";
-  if (Game.activityType === "PRE") return;
+  container.hidden = playIsAssessment();
+  if (playIsAssessment()) return;
   for (let i = 1; i <= Game.maxHearts; i++) {
 
     const span =
@@ -582,16 +618,15 @@ function updateHUD() {
 
   renderHeartsHUD();
 
-  const mins =
-    Math.floor(Game.elapsedTime / 60);
-
-  const secs =
-    Math.floor(Game.elapsedTime % 60);
-
   document.getElementById(
     "hudTimer"
-  ).textContent =
-    `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  ).textContent = formatPlayClock(Game.elapsedTime);
+
+  const roomLocked = Game.playMode === "ROOM";
+  const pauseButton = document.getElementById("btnPauseToggle");
+  const restartButton = document.getElementById("btnRestartGame");
+  if (pauseButton) pauseButton.hidden = roomLocked;
+  if (restartButton) restartButton.hidden = roomLocked;
 
   document.getElementById(
     "hudStars"
@@ -713,6 +748,51 @@ function spawnRunningDust(worldX, worldY) {
 // ============================================================
 
 let freeStartPending = false;
+let pendingFreeCancel = null;
+
+function showPlayLoading(text) {
+  let overlay = document.getElementById("playLoadingOverlay");
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = "playLoadingOverlay";
+    overlay.className = "hidden fixed inset-0 z-[70] flex items-center justify-center p-4 bg-purple-950/60 backdrop-blur-sm";
+    overlay.setAttribute("role", "status");
+    overlay.innerHTML =
+      '<div class="bg-amber-50 border-4 border-purple-400 rounded-3xl px-8 py-6 text-center shadow-2xl">' +
+      '<div class="mx-auto mb-3 h-10 w-10 rounded-full border-4 border-purple-200 border-t-purple-700 animate-spin"></div>' +
+      '<p data-loading-text class="font-extrabold text-purple-950"></p>' +
+      "</div>";
+    document.body.appendChild(overlay);
+  }
+  overlay.querySelector("[data-loading-text]").textContent = text;
+  overlay.classList.remove("hidden");
+}
+
+function hidePlayLoading() {
+  document.getElementById("playLoadingOverlay")?.classList.add("hidden");
+}
+
+function cancelFreeAttemptInBackground() {
+  const attemptId = Game.remoteAttemptId;
+  const ownerUid = Game.remoteOwnerUid;
+  Game.remoteFinalized = true;
+  const job = (async () => {
+    try {
+      const player = await window.getCurrentPlayer();
+      if (!player || player.uid !== ownerUid) return;
+      await postGameAPI("cancelFreeGame", {
+        attempt_id: attemptId,
+        room_id: "FREE_PLAY"
+      });
+    } catch (error) {
+      console.warn("[FREE] cancel failed:", error?.message);
+    }
+  })();
+  pendingFreeCancel = job;
+  job.finally(() => {
+    if (pendingFreeCancel === job) pendingFreeCancel = null;
+  });
+}
 
 let engineGeneration = 0;
 
@@ -838,8 +918,13 @@ async function finishFreeSync(status) {
 
 async function startStage(
   stageId,
-  sessionMeta = null
+  sessionMeta = null,
+  options = {}
 ) {
+
+  if (pendingFreeCancel) {
+    await pendingFreeCancel;
+  }
 
   if (
     freeStartPending ||
@@ -911,6 +996,19 @@ async function startStage(
         "กรุณาเลือกด่าน"
       );
     }
+
+    const restartAttemptId = String(options?.restartAttemptId || "");
+
+    const freeStartRequest = sessionMeta
+      ? null
+      : postGameAPI(
+          "startFreeGame",
+          restartAttemptId
+            ? { stage_id: backendStage, restart_attempt_id: restartAttemptId }
+            : { stage_id: backendStage }
+        );
+
+    freeStartRequest?.catch(() => {});
 
     // โหลดข้อมูลด่านจาก Apps Script
 
@@ -1002,14 +1100,21 @@ async function startStage(
       // ======================================================
 
       remote =
-        await postGameAPI(
+        await freeStartRequest;
 
-          "startFreeGame",
+      if (
+        restartAttemptId &&
+        String(remote?.attempt?.attempt_id || "") === restartAttemptId
+      ) {
+        await postGameAPI("cancelFreeGame", {
+          attempt_id: restartAttemptId,
+          room_id: "FREE_PLAY"
+        });
 
-          {
-            stage_id: backendStage
-          }
-        );
+        remote = await postGameAPI("startFreeGame", {
+          stage_id: backendStage
+        });
+      }
     }
 
     // ========================================================
@@ -1130,6 +1235,19 @@ async function startStage(
 
         active: true
       }));
+
+    const answeredIds = new Set(
+      (Array.isArray(remote.answered_question_ids)
+        ? remote.answered_question_ids
+        : []
+      ).map(id => String(id))
+    );
+
+    if (answeredIds.size) {
+      qList = qList.filter(
+        question => !answeredIds.has(String(question.id))
+      );
+    }
 
     if (
 
@@ -1255,11 +1373,20 @@ async function startStage(
       qList
     );
 
-  Game.elapsedTime = 0;
+  beginPlayClock(remote.attempt?.started_at);
 
-  Game.stars = 0;
+  const restoredScore = Number(remote.attempt.score);
+  const restoredHearts = Number(remote.attempt.hearts_remaining);
 
-  Game.hearts = 5;
+  Game.stars =
+    Number.isFinite(restoredScore) && restoredScore > 0
+      ? restoredScore
+      : 0;
+
+  Game.hearts =
+    Number.isFinite(restoredHearts)
+      ? Math.max(0, Math.min(5, Math.floor(restoredHearts)))
+      : 5;
 
   Game.screenShake = 0;
 
@@ -1362,6 +1489,21 @@ async function startStage(
   updateTouchControlsVisibility();
 
   updateHUD();
+
+  if (typeof rememberPlace === "function") {
+    rememberPlace({
+      kind: "game",
+      stageId: Game.stage?.id || "",
+      sessionMeta: sessionMeta
+    });
+  }
+
+  if (!playIsAssessment() && Game.hearts <= 0) {
+    Game.state = "GAMEOVER";
+    document.getElementById("gameOverModal").classList.remove("hidden");
+    updateTouchControlsVisibility();
+    void finishFreeSync("GAME_OVER");
+  }
 
   return true;
 }
@@ -1524,7 +1666,7 @@ function damagePlayer(
   Game.hearts =
     Math.max(
       0,
-      Game.hearts - (Game.activityType === "PRE" ? 0 : amount)
+      Game.hearts - (playIsAssessment() ? 0 : amount)
     );
 
   Game.screenShake = 0.35;
@@ -1541,7 +1683,7 @@ function damagePlayer(
 
   updateHUD();
 
-  if (Game.hearts <= 0) {
+  if (!playIsAssessment() && Game.hearts <= 0) {
 
     Game.state = "GAMEOVER";
 
@@ -1644,7 +1786,7 @@ function updateGame(dt) {
     return;
   }
 
-  Game.elapsedTime += dt;
+  Game.elapsedTime = currentPlaySeconds();
 
   const p = Game.player;
 
@@ -2354,6 +2496,8 @@ window.addEventListener(
 
       e.code === "Escape" &&
 
+      Game.playMode !== "ROOM" &&
+
       (
         Game.state === "PLAYING" ||
         Game.state === "PAUSED"
@@ -2523,7 +2667,11 @@ bindHoldButton(
 
 function togglePauseGame() {
 
+  if (Game.playMode === "ROOM") return;
+
   if (Game.state === "PLAYING") {
+    Game.playClockOffset = currentPlaySeconds();
+    Game.playClockStart = 0;
 
     Game.state = "PAUSED";
 
@@ -2537,6 +2685,7 @@ function togglePauseGame() {
 
   } else if (Game.state === "PAUSED") {
 
+    Game.playClockStart = Date.now();
     Game.state = "PLAYING";
 
     document.getElementById(
@@ -2568,15 +2717,26 @@ document.getElementById(
 // ============================================================
 
 let freeExitPending = false;
+function closePlayOverlays() {
+  ["pauseModal", "quizModal", "gameOverModal", "angryOwlModal", "countdownOverlay"].forEach(id => {
+    document.getElementById(id)?.classList.add("hidden");
+  });
+  if (typeof quizSubmitting !== "undefined") quizSubmitting = false;
+}
+
 async function cancelCurrentFreeAttempt() {
   if (!Game.remoteAttemptId || Game.remoteFinalized) return true;
-  if (Game.playMode !== "FREE" || freeExitPending || Game.remoteFinishPending || freeStartPending || (typeof quizSubmitting !== "undefined" && quizSubmitting)) return false;
+  if (freeExitPending || freeStartPending) return false;
 
   freeExitPending=true;
   try {
     const player=await window.getCurrentPlayer();
     if (!player || player.uid!==Game.remoteOwnerUid) throw new Error("บัญชีผู้เล่นเปลี่ยนไป");
-    const result=await postGameAPI("cancelFreeGame",{attempt_id:Game.remoteAttemptId});
+    const result=await postGameAPI("cancelFreeGame",{
+      attempt_id: Game.remoteAttemptId,
+      participant_id: Game.participantId || "",
+      room_id: Game.roomId || "FREE_PLAY"
+    });
     if(result?.attempt_status!=="CANCELLED") throw new Error("ยืนยันการยกเลิกไม่สำเร็จ");
     Game.remoteFinalized=true;
     return true;
@@ -2584,61 +2744,57 @@ async function cancelCurrentFreeAttempt() {
   finally { freeExitPending=false; }
 }
 
+async function restartCurrentStage() {
+  if (freeExitPending || freeStartPending || !Game.stage) return;
+
+  const stageId = Game.stage.id;
+  const roomMeta = Game.playMode === "ROOM"
+    ? {
+        activityType: Game.activityType,
+        roomId: Game.roomId,
+        sessionId: Game.sessionId,
+        participantId: Game.participantId
+      }
+    : null;
+
+  closePlayOverlays();
+  Game.state = "LOADING";
+  Game.keys.left = false;
+  Game.keys.right = false;
+  showPlayLoading("กำลังเริ่มด่านใหม่...");
+
+  try {
+    if (roomMeta) {
+      if (Game.remoteAttemptId && !Game.remoteFinalized && !await cancelCurrentFreeAttempt()) return;
+      await startStage(stageId, roomMeta);
+      return;
+    }
+
+    let restartAttemptId = "";
+    if (Game.remoteAttemptId && !Game.remoteFinalized && !Game.remoteFinishStatus) {
+      restartAttemptId = Game.remoteAttemptId;
+      Game.remoteFinalized = true;
+    }
+
+    const started = await startStage(stageId, null, { restartAttemptId });
+    if (!started) await returnToHomeMenu();
+  } finally {
+    hidePlayLoading();
+  }
+}
+
 document.getElementById(
   "btnRestartGame"
 ).addEventListener(
   "click",
-  async () => {
-
-    if (Game.playMode === "ROOM") {
-
-      alert(
-        "รอบอบรมไม่สามารถเริ่มใหม่ได้เอง"
-      );
-
-      return;
-    }
-
-    if (freeExitPending || freeStartPending) return;
-    if (Game.stage) {
-      if (Game.remoteAttemptId && !Game.remoteFinalized && !Game.remoteFinishStatus && !await cancelCurrentFreeAttempt()) return;
-      startStage(
-
-        Game.stage.id,
-
-        Game.playMode === "ROOM"
-
-          ? {
-
-              activityType:
-                Game.activityType,
-
-              roomId:
-                Game.roomId,
-
-              sessionId:
-                Game.sessionId,
-
-              participantId:
-                Game.participantId
-            }
-
-          : null
-      );
-    }
-  }
+  restartCurrentStage
 );
 
 document.getElementById(
   "btnPauseRestart"
 ).addEventListener(
   "click",
-  () => {
-
-    document.getElementById(
-      "btnRestartGame"
-    ).click();
-  }
+  restartCurrentStage
 );
 
 // ============================================================
@@ -2648,14 +2804,7 @@ document.getElementById(
 async function returnToHomeMenu() {
   if (freeExitPending || freeStartPending) return;
 
-  if (Game.remoteFinishPending) {
-
-    alert(
-      "กรุณารอบันทึกผล"
-    );
-
-    return;
-  }
+  closePlayOverlays();
 
   if (
 
@@ -2667,21 +2816,22 @@ async function returnToHomeMenu() {
 
     if (!Game.remoteFinishStatus) {
 
-      if (Game.playMode !== "FREE") { alert("กรุณาเล่นรอบอบรมให้จบก่อนออกจากเกม"); return; }
-      if (!await cancelCurrentFreeAttempt()) return;
+      if (Game.playMode === "FREE") {
+        cancelFreeAttemptInBackground();
+      } else if (!await cancelCurrentFreeAttempt()) {
+        return;
+      }
     }
 
-    if (
-      !Game.remoteFinalized &&
-      !await finishFreeSync(
-        Game.remoteFinishStatus
-      )
-
-    ) {
-
-      return;
+    if (!Game.remoteFinalized) {
+      showPlayLoading("กำลังบันทึกผล...");
+      const saved = await finishFreeSync(Game.remoteFinishStatus);
+      hidePlayLoading();
+      if (!saved) return;
     }
   }
+
+  if (typeof rememberPlace === "function") rememberPlace({ kind: "menu" });
 
   engineGeneration++;
 

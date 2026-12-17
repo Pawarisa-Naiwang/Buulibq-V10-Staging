@@ -716,7 +716,7 @@ function normalizeQuizAnswerResult(result) {
       correctAnswer
     );
 
-  if (correctIndex < 0 && Game.activityType !== "PRE") {
+  if (correctIndex < 0 && !playIsAssessment()) {
 
     throw new Error(
       "Backend ส่งเฉลยไม่ถูกต้อง"
@@ -1124,7 +1124,7 @@ function applyQuizCorrectAnswer(
 
     selectedIndex,
 
-    Game.activityType === "PRE" ? selectedIndex : result.correctIndex
+    playIsAssessment() ? selectedIndex : result.correctIndex
   );
 
   showQuizAnswerResult({
@@ -1137,7 +1137,7 @@ function applyQuizCorrectAnswer(
 
     explanation:
 
-      Game.activityType === "PRE" ? "" : (result.explanation || "ยอดเยี่ยมมาก!")
+      playIsAssessment() ? "" : (result.explanation || "ยอดเยี่ยมมาก!")
   });
 
   updateHUD();
@@ -1172,7 +1172,7 @@ async function applyQuizWrongAnswer(
 
       0,
 
-      Number(Game.hearts) - (Game.activityType === "PRE" ? 0 : 1)
+      Number(Game.hearts) - (playIsAssessment() ? 0 : 1)
     );
 
   const serverHearts =
@@ -1230,7 +1230,7 @@ async function applyQuizWrongAnswer(
 
     selectedIndex,
 
-      Game.activityType === "PRE" ? -1 : result.correctIndex
+      playIsAssessment() ? -1 : result.correctIndex
   );
 
   showQuizAnswerResult({
@@ -1239,11 +1239,11 @@ async function applyQuizWrongAnswer(
 
     title:
 
-      Game.activityType === "PRE" ? "ตอบผิด" : "ตอบผิด เสียพลังชีวิต 1 ❤️",
+      playIsAssessment() ? "ตอบผิด" : "ตอบผิด เสียพลังชีวิต 1 ❤️",
 
     explanation:
 
-      Game.activityType === "PRE" ? "" : "เฉลย: " +
+      playIsAssessment() ? "" : "เฉลย: " +
 
       correctLabel +
 
@@ -1262,7 +1262,7 @@ async function applyQuizWrongAnswer(
   // GAME OVER
   // ==========================================================
 
-  if (Game.hearts <= 0) {
+  if (!playIsAssessment() && Game.hearts <= 0) {
 
     quizSetHidden(
 

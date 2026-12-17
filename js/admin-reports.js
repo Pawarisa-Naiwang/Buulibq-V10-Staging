@@ -151,7 +151,27 @@
   }
 
 
+  function reportAssessmentCell(record, prefix) {
+    const percent = record[prefix + "_percent"];
+    if (percent === null || percent === undefined || percent === "") {
+      const score = record[prefix + "_score"];
+      return score === null || score === undefined ? "-" : reportNumber(score);
+    }
+    const correct = record[prefix + "_correct"];
+    const total = record[prefix + "_total"];
+    const count = Number.isFinite(Number(correct)) && Number.isFinite(Number(total))
+      ? " (" + correct + "/" + total + ")"
+      : "";
+    return reportNumber(percent, 2) + "%" + count;
+  }
+
   function reportPassStatus(record) {
+
+    const status = String(record.result_status || "").toUpperCase();
+    if (status === "DISQUALIFIED") return "ตัดสิทธิ์";
+    if (status === "INCOMPLETE") return "ยังทำไม่เสร็จ";
+    if (status === "PASS") return "ผ่านเกณฑ์";
+    if (status === "FAIL") return "ไม่ผ่านเกณฑ์";
 
     if (
       record.post_score === null ||
@@ -557,23 +577,16 @@
       createAdminUIElement(
         "p",
         "text-sm text-slate-700",
-        "คะแนนเต็มตามชุดสอบ (หรือค่าตั้งเดิมหากไม่มี Snapshot): " +
-        reportNumber(summary.max_possible_score)
-      ),
-
-      createAdminUIElement(
-        "p",
-        "text-sm text-slate-700",
-        "เกณฑ์ผ่าน: " +
-        reportNumber(summary.passing_percent, 2) +
+        "เกณฑ์ผ่านถูกบันทึกไว้กับรอบประเมิน: " +
+        reportNumber(summary.passing_percent, 0) +
         "%"
       ),
 
       createAdminUIElement(
         "p",
         "text-sm text-slate-700",
-        "คะแนนขั้นต่ำที่ผ่าน: " +
-        reportNumber(summary.passing_threshold, 2)
+        "ต้องตอบถูกอย่างน้อย: " +
+        (summary.min_correct_answers == null ? "-" : summary.min_correct_answers + " ข้อ")
       ),
 
       createAdminUIElement(
@@ -943,15 +956,17 @@
 
           record.player_name,
 
-          reportNumber(record.pre_score),
+          reportAssessmentCell(record, "pre"),
 
           reportDuration(record.pre_duration),
 
-          reportNumber(record.post_score),
+          reportAssessmentCell(record, "post"),
 
           reportDuration(record.post_duration),
 
           diff,
+
+          record.knowledge_level || "-",
 
           status,
 
@@ -972,6 +987,7 @@
             "POST",
             "เวลา POST",
             "ผลต่าง",
+            "ระดับความรู้",
             "ผลประเมิน",
             "ประวัติ"
           ],

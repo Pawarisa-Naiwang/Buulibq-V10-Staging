@@ -70,10 +70,8 @@ function lbNumber(value, fallback = 0) {
 
 function lbFormatTime(seconds) {
 
-  const total = Math.max(
-    0,
-    Math.floor(lbNumber(seconds))
-  );
+  const raw = Math.max(0, Math.floor(lbNumber(seconds)));
+  const total = raw > 86400 && raw / 1000 <= 86400 ? Math.floor(raw / 1000) : raw;
 
   const minutes = Math.floor(total / 60);
 
@@ -1406,6 +1404,36 @@ async function showVictorySummaryModal(
 
     `ผู้พิชิต: ${Game.playerName} • ${typeLabel}`
   );
+
+  const heading = lbElement("victoryLeaderboardHeading");
+  if (heading) {
+    heading.textContent = Game.playMode === "ROOM"
+      ? "อันดับห้องนี้"
+      : "🏆 อันดับผู้เล่นสูงสุด (Top 10)";
+  }
+
+  if (Game.playMode === "ROOM" && Game.roomId && Game.participantId) {
+    void fetchPlayerProgress({
+      room_id: Game.roomId,
+      participant_id: Game.participantId
+    }).then(progress => {
+      if (requestId !== victoryRequestId) return;
+      const pre = Number(progress?.pre_percent);
+      const post = Number(progress?.post_percent);
+      const diff = Number(progress?.percent_diff);
+      if (!Number.isFinite(pre) && !Number.isFinite(post)) return;
+      const preText = Number.isFinite(pre) ? pre.toFixed(2) + "%" : "-";
+      const postText = Number.isFinite(post) ? post.toFixed(2) + "%" : "-";
+      const diffText = Number.isFinite(diff)
+        ? (diff > 0 ? "+" : "") + diff.toFixed(2) + " จุดเปอร์เซ็นต์"
+        : "-";
+      const levelText = progress?.post_level ? " • ระดับ " + progress.post_level : "";
+      lbSetText(
+        "victoryPlayerSubtitle",
+        `ผู้พิชิต: ${Game.playerName} • ${typeLabel} • PRE ${preText} / POST ${postText} • ผลต่าง ${diffText}${levelText}`
+      );
+    }).catch(() => {});
+  }
 
   lbSetText(
 

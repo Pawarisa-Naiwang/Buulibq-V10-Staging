@@ -143,6 +143,13 @@
   // 5. FORMAT DISPLAY VALUES
   // ==========================================================
 
+  const leaderboardStageNames = {};
+
+  function leaderboardStageName(stageId) {
+    if (!stageId) return "-";
+    return leaderboardStageNames[stageId] || stageId;
+  }
+
   function formatActivityType(type) {
     const labels = {
       FREE: "Free Play",
@@ -163,7 +170,8 @@
   function formatDuration(value) {
     if (value === null) return "-";
 
-    const seconds = Math.floor(value);
+    const raw = Math.floor(value);
+    const seconds = raw > 86400 && raw / 1000 <= 86400 ? Math.floor(raw / 1000) : raw;
     const hours = Math.floor(seconds / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
     const remainingSeconds = seconds % 60;
@@ -362,7 +370,7 @@
       },
       ...values.map(value => ({
         value,
-        label: value
+        label: key === "stage_id" ? leaderboardStageName(value) : value
       }))
     ];
   }
@@ -445,7 +453,7 @@
         index + 1,
         row.player_name || row.participant_id || "-",
         formatActivityType(row.activity_type),
-        row.stage_id || "-",
+        leaderboardStageName(row.stage_id),
         row.room_id || "-",
         row.score ?? "-",
         formatDuration(row.duration),
@@ -512,6 +520,12 @@
     requireLeaderboardAdmin();
 
     const rows = await loadAdminLeaderboard();
+    try {
+      const stages = adminUnwrap(await AdminAPI.getAdminStages());
+      (Array.isArray(stages) ? stages : []).forEach(stage => {
+        leaderboardStageNames[stage.stage_id] = stage.stage_name || stage.stage_id;
+      });
+    } catch (error) {}
 
     if (!leaderboardIsCurrent(container, requestId)) {
       return;

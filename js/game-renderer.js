@@ -1270,7 +1270,158 @@ function renderStartPreview(dt) {
    5. 3D-STYLED PARALLAX BACKGROUNDS (4 UNIQUE THEMES)
    ========================================================================= */
 
+function drawChristmasBackground(ctx, w, h, camX, time) {
+  const sky = ctx.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, "#10233F");
+  sky.addColorStop(0.55, "#1E3A5F");
+  sky.addColorStop(1, "#F8E7C9");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h);
+
+  const floorY = h - 70;
+  for (let pane = 0; pane < 3; pane++) {
+    const x = ((pane * 460) - camX * 0.15) % (w + 460);
+    const drawX = x < -200 ? x + w + 460 : x;
+    ctx.fillStyle = "#16324F";
+    ctx.fillRect(drawX + 40, 70, 150, 110);
+    ctx.strokeStyle = "#F8E7C9";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(drawX + 40, 70, 150, 110);
+    ctx.beginPath();
+    ctx.moveTo(drawX + 115, 70);
+    ctx.lineTo(drawX + 115, 180);
+    ctx.moveTo(drawX + 40, 125);
+    ctx.lineTo(drawX + 190, 125);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(248,250,252,0.35)";
+    for (let flake = 0; flake < 8; flake++) {
+      const sy = 80 + ((time * 30 + flake * 18) % 90);
+      ctx.beginPath();
+      ctx.arc(drawX + 55 + flake * 16, sy, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#B91C1C";
+    ctx.beginPath();
+    ctx.arc(drawX + 115, 78, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#166534";
+    ctx.fillRect(drawX + 108, 92, 14, 10);
+    ctx.fillStyle = "#DC2626";
+    ctx.fillRect(drawX + 58, 168, 16, 28);
+    ctx.fillRect(drawX + 150, 168, 16, 28);
+    ctx.fillStyle = "#F8FAFC";
+    ctx.fillRect(drawX + 60, 172, 12, 4);
+    ctx.fillRect(drawX + 152, 172, 12, 4);
+  }
+
+  ctx.fillStyle = "#7F1D1D";
+  ctx.fillRect(0, floorY, w, h - floorY);
+  ctx.fillStyle = "#FEE2E2";
+  ctx.fillRect(0, floorY, w, 8);
+
+  for (let group = 0; group < 2; group++) {
+    const gx = ((group * 760) - camX * 0.35) % (w + 760);
+    const x = gx < -180 ? gx + w + 760 : gx;
+    ctx.fillStyle = "#14532D";
+    ctx.beginPath();
+    ctx.moveTo(x + 70, floorY - 20);
+    ctx.lineTo(x + 150, floorY - 210);
+    ctx.lineTo(x + 230, floorY - 20);
+    ctx.fill();
+    ctx.fillStyle = "#166534";
+    ctx.beginPath();
+    ctx.moveTo(x + 90, floorY - 70);
+    ctx.lineTo(x + 150, floorY - 180);
+    ctx.lineTo(x + 210, floorY - 70);
+    ctx.fill();
+    ctx.fillStyle = "#FDE68A";
+    ctx.beginPath();
+    ctx.moveTo(x + 150, floorY - 230);
+    ctx.lineTo(x + 162, floorY - 205);
+    ctx.lineTo(x + 138, floorY - 205);
+    ctx.fill();
+    ["#DC2626", "#FACC15", "#38BDF8", "#F472B6"].forEach((color, index) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x + 110 + (index % 2) * 55, floorY - 60 - Math.floor(index / 2) * 48, 8, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    ctx.fillStyle = "#78350F";
+    for (let shelf = 0; shelf < 4; shelf++) {
+      ctx.fillRect(x + 280, floorY - 150 + shelf * 36, 170, 8);
+    }
+    ctx.fillRect(x + 270, floorY - 160, 10, 160);
+    ctx.fillRect(x + 450, floorY - 160, 10, 160);
+    const bookColors = ["#DC2626", "#166534", "#1D4ED8", "#CA8A04"];
+    for (let book = 0; book < 8; book++) {
+      ctx.fillStyle = bookColors[book % bookColors.length];
+      ctx.fillRect(x + 292 + (book % 4) * 36, floorY - 142 + Math.floor(book / 4) * 36, 18, 28);
+    }
+    ctx.strokeStyle = "#FDE68A";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let light = 0; light < 8; light++) {
+      const ly = floorY - 156 + Math.sin(time * 3 + light) * 3;
+      ctx.lineTo(x + 286 + light * 20, ly);
+    }
+    ctx.stroke();
+
+    ["#DC2626", "#166534", "#EAB308", "#2563EB"].forEach((color, index) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(x + 500 + index * 28, floorY - 28 - (index % 2) * 10, 26, 28);
+      ctx.fillStyle = "#FDE68A";
+      ctx.fillRect(x + 508 + index * 28, floorY - 34 - (index % 2) * 10, 10, 8);
+    });
+
+    ctx.fillStyle = "#F8FAFC";
+    ctx.beginPath();
+    ctx.arc(x + 650, floorY - 58, 18, 0, Math.PI * 2);
+    ctx.arc(x + 650, floorY - 28, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(x + 642, floorY - 64, 4, 4);
+    ctx.fillRect(x + 654, floorY - 64, 4, 4);
+    ctx.fillStyle = "#F97316";
+    ctx.beginPath();
+    ctx.moveTo(x + 650, floorY - 60);
+    ctx.lineTo(x + 662, floorY - 56);
+    ctx.lineTo(x + 650, floorY - 52);
+    ctx.fill();
+
+    ctx.fillStyle = "#7F1D1D";
+    ctx.fillRect(x + 40, floorY - 42, 90, 28);
+    ctx.fillStyle = "#92400E";
+    ctx.fillRect(x + 150, floorY - 36, 70, 22);
+    ctx.fillStyle = "#F8FAFC";
+    ctx.fillRect(x + 168, floorY - 48, 22, 8);
+    ctx.strokeStyle = "#DC2626";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(x + 700, floorY - 70);
+    ctx.lineTo(x + 712, floorY - 20);
+    ctx.lineTo(x + 724, floorY - 70);
+    ctx.stroke();
+  }
+
+  for (let flake = 0; flake < 40; flake++) {
+    const sx = (flake * 47 - camX * 0.05 + time * 18) % (w + 20);
+    const sy = (flake * 29 + time * 40) % (h - 40);
+    ctx.fillStyle = flake % 5 === 0 ? "#FDE68A" : "rgba(255,255,255,0.85)";
+    ctx.fillRect(sx, sy, flake % 4 === 0 ? 4 : 2, flake % 4 === 0 ? 4 : 2);
+  }
+}
+
 function drawThemeBackground(ctx, w, h, camX, theme, time) {
+
+  if (theme === "christmas") {
+    drawChristmasBackground(ctx, w, h, camX, time);
+    return;
+  }
+
+  if (theme !== "opac" && theme !== "explorer" && theme !== "haunted") {
+    theme = "explorer";
+  }
 
   // ==========================================================
   // 5.1 OPAC THEME
@@ -2464,6 +2615,12 @@ function renderGameWorld(time) {
       top: "#6D28D9",
       front: "#1E1B4B",
       trim: "#38BDF8",
+    },
+
+    christmas: {
+      top: "#166534",
+      front: "#7F1D1D",
+      trim: "#FDE68A",
     },
 
     master: {

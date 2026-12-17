@@ -1,0 +1,1855 @@
+
+// ============================================================
+// BUU LIBRARY QUEST
+// Database.gs
+// Schema Version 1.1.0
+// Google Login / Free Play / Room Code
+// Safe Migration / Database Management
+// ============================================================
+
+const SCHEMA_VERSION = "1.1.0";
+const CACHE_TTL_SECONDS = 300;
+
+let DB_LOCK_DEPTH_ = 0;
+let DB_SPREADSHEET_HANDLE_ = null;
+let DB_LOBBY_READ_CACHE_ = null;
+
+
+// ============================================================
+// 1. DATABASE SCHEMA
+// ============================================================
+
+const DB_SCHEMA = {
+
+  Admins: [
+    "admin_id",
+    "email",
+    "display_name",
+    "role",
+    "status",
+    "created_at"
+  ],
+
+  GameRooms: [
+    "room_id",
+    "room_pin",
+    "activity_name",
+    "description",
+    "stage_id",
+    "room_status",
+    "created_at",
+    "activity_date",
+    "pretest_status",
+    "posttest_status",
+    "passing_percent"
+  ],
+
+  PlayerAccounts: [
+    "account_id",
+    "firebase_uid",
+    "player_name",
+    "created_at",
+    "last_login",
+    "status"
+  ],
+
+  Participants: [
+    "participant_id",
+    "room_id",
+    "player_name",
+    "joined_at",
+    "connection_status",
+    "last_seen",
+    "eligibility_status",
+    "account_id"
+  ],
+
+  Stages: [
+    "stage_id",
+    "stage_name",
+    "description",
+    "theme",
+    "background",
+    "character_image",
+    "status",
+    "question_limit",
+    "created_at",
+    "updated_at"
+  ],
+
+  Questions: [
+    "question_id",
+    "stage_id",
+    "question_text",
+    "option_a",
+    "option_b",
+    "option_c",
+    "option_d",
+    "correct_answer",
+    "explanation",
+    "score",
+    "image_url",
+    "sort_order",
+    "is_active"
+  ],
+
+  RoomSessions: [
+    "session_id",
+    "room_id",
+    "session_type",
+    "session_status",
+    "start_at",
+    "end_at",
+    "created_at",
+    "question_snapshot_id",
+    "cancelled_at",
+    "passing_percent"
+  ],
+
+  GameAttempts: [
+    "attempt_id",
+    "session_id",
+    "participant_id",
+    "room_id",
+    "stage_id",
+    "session_type",
+    "score",
+    "stars",
+    "hearts_remaining",
+    "duration",
+    "attempt_status",
+    "started_at",
+    "completed_at"
+  ],
+
+  Answers: [
+    "answer_id",
+    "attempt_id",
+    "question_id",
+    "selected_answer",
+    "is_correct",
+    "score_earned",
+    "answered_at"
+  ],
+
+  Reviews: [
+    "review_id",
+    "participant_id",
+    "room_id",
+    "session_id",
+    "rating",
+    "comment",
+    "created_at"
+  ],
+
+  Leaderboards: [
+    "leaderboard_id",
+    "attempt_id",
+    "participant_id",
+    "room_id",
+    "stage_id",
+    "activity_type",
+    "score",
+    "duration",
+    "created_at",
+    "is_visible"
+  ],
+
+  PlayerCheckpoints: [
+    "checkpoint_id",
+    "participant_id",
+    "attempt_id",
+    "stage_id",
+    "checkpoint_position",
+    "updated_at"
+  ],
+
+  ActivityLogs: [
+    "log_id",
+    "admin_id",
+    "participant_id",
+    "action",
+    "details",
+    "created_at"
+  ],
+
+  QuestionSnapshots: [
+    "snapshot_id",
+    "session_id",
+    "questions_json",
+    "created_at"
+  ],
+
+  SessionParticipants: [
+    "session_participant_id",
+    "session_id",
+    "participant_id",
+    "eligibility_status",
+    "attendance_status",
+    "joined_at"
+  ],
+
+  SystemSettings: [
+    "setting_key",
+    "setting_value",
+    "updated_at"
+  ]
+
+};
+
+
+// ============================================================
+// 2. SECURITY SENSITIVE TABLES
+// ============================================================
+
+// ตารางที่ต้องอ่านข้อมูลล่าสุดเสมอ
+// ไม่ใช้ Cache สำหรับการตรวจสอบสิทธิ์และสถานะเกม
+
+const DB_NO_CACHE_TABLES_ = new Set([
+  "Admins",
+  "PlayerAccounts",
+  "Participants",
+  "GameRooms",
+  "RoomSessions",
+  "GameAttempts",
+  "Answers",
+  "PlayerCheckpoints",
+  "SessionParticipants",
+  "QuestionSnapshots",
+  "Stages",
+  "Questions",
+  "SystemSettings",
+  "Leaderboards"
+]);
+
+
+// ============================================================
+// 3. GENERATE UNIQUE ID
+// ============================================================
+
+function generateId(prefix) {
+
+  const safePrefix = String(prefix || "ID")
+    .replace(/[^a-zA-Z0-9_]/g, "")
+    .toUpperCase();
+
+  const ts = Date.now()
+    .toString(36)
+    .toUpperCase();
+
+  const uuid = Utilities.getUuid()
+    .replace(/-/g, "")
+    .toUpperCase();
+
+  return safePrefix + "_" + ts + uuid;
+
+}
+
+
+// ============================================================
+// 4. SCRIPT LOCK
+// ============================================================
+
+function withScriptLock(callback, timeoutMs = 15000) {
+
+  if (typeof callback !== "function") {
+    throw new Error("Invalid lock callback");
+  }
+
+  // รองรับการเรียกฟังก์ชันที่มี Lock ซ้อนกัน
+  // ภายใน execution เดียวกัน
+
+  if (DB_LOCK_DEPTH_ > 0) {
+
+    DB_LOCK_DEPTH_++;
+
+    try {
+      return callback();
+    } finally {
+      DB_LOCK_DEPTH_--;
+    }
+
+  }
+
+  const lock = LockService.getScriptLock();
+
+  const waitStart = Date.now();
+  const acquired = lock.tryLock(timeoutMs);
+  const waited = Date.now() - waitStart;
+  if (waited > 500) console.info("DB lock wait ms: " + waited);
+
+  if (!acquired) {
+    throw new Error(
+      "ระบบกำลังประมวลผลคำขอจำนวนมาก กรุณาลองใหม่อีกครั้ง (Lock Timeout)"
+    );
+  }
+
+  DB_LOCK_DEPTH_ = 1;
+
+  try {
+
+    return callback();
+
+  } finally {
+
+    try {
+      SpreadsheetApp.flush();
+    } finally {
+      DB_LOCK_DEPTH_ = 0;
+      lock.releaseLock();
+    }
+
+  }
+
+}
+
+
+// ============================================================
+// 5. GET SPREADSHEET
+// ============================================================
+
+function getSpreadsheet() {
+  if (DB_SPREADSHEET_HANDLE_) return DB_SPREADSHEET_HANDLE_;
+
+  const ssId = PropertiesService
+    .getScriptProperties()
+    .getProperty("SPREADSHEET_ID");
+
+  if (!ssId) {
+    throw new Error(
+      "กรุณาตั้งค่า SPREADSHEET_ID ใน Script Properties"
+    );
+  }
+
+  return (DB_SPREADSHEET_HANDLE_ = SpreadsheetApp.openById(ssId));
+
+}
+
+
+// ============================================================
+// 6. GET DATABASE SHEET
+// ============================================================
+
+function getDatabaseSheet_(sheetName) {
+
+  if (
+    !Object.prototype.hasOwnProperty.call(
+      DB_SCHEMA,
+      sheetName
+    )
+  ) {
+    throw new Error(
+      "ไม่พบ Schema สำหรับตาราง: " + sheetName
+    );
+  }
+
+  const sheet = getSpreadsheet()
+    .getSheetByName(sheetName);
+
+  if (!sheet) {
+    throw new Error(
+      "ไม่พบตารางข้อมูล: " + sheetName
+    );
+  }
+
+  return sheet;
+
+}
+
+
+// ============================================================
+// 7. READ ACTUAL SHEET HEADERS
+// ============================================================
+
+function getSheetHeaders_(sheet) {
+
+  const lastCol = sheet.getLastColumn();
+
+  if (lastCol === 0) {
+    return [];
+  }
+
+  return sheet
+    .getRange(1, 1, 1, lastCol)
+    .getValues()[0]
+    .map(value => String(value).trim());
+
+}
+
+
+// ============================================================
+// 8. VALIDATE SHEET HEADERS
+// ============================================================
+
+function validateSheetHeaders_(sheetName, headers) {
+
+  const expected = DB_SCHEMA[sheetName];
+
+  if (!expected) {
+    throw new Error(
+      "Unknown schema: " + sheetName
+    );
+  }
+
+  const nonEmptyHeaders = headers.filter(Boolean);
+
+  if (
+    new Set(nonEmptyHeaders).size !==
+    nonEmptyHeaders.length
+  ) {
+    throw new Error(
+      "พบชื่อคอลัมน์ซ้ำในตาราง " + sheetName
+    );
+  }
+
+  const missing = expected.filter(
+    header => !headers.includes(header)
+  );
+
+  if (missing.length > 0) {
+    throw new Error(
+      "ตาราง " + sheetName +
+      " ขาดคอลัมน์: " + missing.join(", ")
+    );
+  }
+
+  return true;
+
+}
+
+
+// ============================================================
+// 9. ENSURE SHEET CAPACITY
+// ============================================================
+
+function ensureSheetCapacity_(sheet, rows, columns) {
+
+  const maxRows = sheet.getMaxRows();
+  const maxColumns = sheet.getMaxColumns();
+
+  if (rows > maxRows) {
+
+    sheet.insertRowsAfter(
+      maxRows,
+      rows - maxRows
+    );
+
+  }
+
+  if (columns > maxColumns) {
+
+    sheet.insertColumnsAfter(
+      maxColumns,
+      columns - maxColumns
+    );
+
+  }
+
+}
+
+
+// ============================================================
+// 10. SAFE CELL VALUE
+// ============================================================
+
+function databaseCellValue_(value) {
+
+  if (value === undefined || value === null) {
+    return "";
+  }
+
+  // ป้องกันข้อความจากผู้ใช้ถูกประมวลผลเป็นสูตร
+
+  if (
+    typeof value === "string" &&
+    /^\s*[=+@-]/.test(value)
+  ) {
+    return "'" + value;
+  }
+
+  if (
+    typeof value === "object" &&
+    !(value instanceof Date)
+  ) {
+    return JSON.stringify(value);
+  }
+
+  return value;
+
+}
+
+
+// ============================================================
+// 11. NORMALIZE READ VALUE
+// ============================================================
+
+function databaseReadValue_(value) {
+
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+
+  return value;
+
+}
+
+
+// ============================================================
+// 12. SAFE SCHEMA MIGRATION
+// ============================================================
+
+// เพิ่มเฉพาะตารางหรือคอลัมน์ที่ขาด
+// ไม่ลบตาราง
+// ไม่ลบข้อมูล
+// ไม่สลับลำดับคอลัมน์เดิม
+
+function migrateDatabaseSchema() {
+
+  return withScriptLock(() => {
+
+    const ss = getSpreadsheet();
+
+    const result = {
+      schema_version: SCHEMA_VERSION,
+      created_sheets: [],
+      added_columns: []
+    };
+
+    Object.keys(DB_SCHEMA).forEach(sheetName => {
+
+      const expectedHeaders = DB_SCHEMA[sheetName];
+
+      let sheet = ss.getSheetByName(sheetName);
+
+      // สร้างเฉพาะตารางที่ยังไม่มี
+
+      if (!sheet) {
+
+        sheet = ss.insertSheet(sheetName);
+
+        result.created_sheets.push(sheetName);
+
+      }
+
+      const currentHeaders = getSheetHeaders_(sheet);
+
+      const nonEmptyHeaders =
+        currentHeaders.filter(Boolean);
+
+      if (
+        new Set(nonEmptyHeaders).size !==
+        nonEmptyHeaders.length
+      ) {
+        throw new Error(
+          "พบชื่อคอลัมน์ซ้ำในตาราง " + sheetName
+        );
+      }
+
+      const missingHeaders = expectedHeaders.filter(
+        header => !currentHeaders.includes(header)
+      );
+
+      if (missingHeaders.length > 0) {
+
+        const startCol = currentHeaders.length + 1;
+
+        ensureSheetCapacity_(
+          sheet,
+          1,
+          startCol + missingHeaders.length - 1
+        );
+
+        sheet.getRange(
+          1,
+          startCol,
+          1,
+          missingHeaders.length
+        )
+          .setValues([missingHeaders])
+          .setFontWeight("bold")
+          .setBackground("#E8EAF6");
+
+        missingHeaders.forEach(header => {
+
+          result.added_columns.push(
+            sheetName + "." + header
+          );
+
+        });
+
+      }
+
+      sheet.setFrozenRows(1);
+
+    });
+
+    invalidateAllCaches();
+
+    console.log("==========================");
+    console.log("DATABASE SCHEMA MIGRATION");
+    console.log("==========================");
+
+    console.log(
+      "Created sheets: " +
+      result.created_sheets.length
+    );
+
+    console.log(
+      "Added columns: " +
+      result.added_columns.length
+    );
+
+    result.added_columns.forEach(name => {
+      console.log("ADDED: " + name);
+    });
+
+    console.log("MIGRATION COMPLETED");
+
+    return result;
+
+  });
+
+}
+
+
+// ============================================================
+// 13. INITIALIZE DATABASE
+// ============================================================
+
+// สำหรับติดตั้งระบบหรือเตรียมฐานข้อมูล
+// ไม่ควรใช้แทนการทดสอบฐานข้อมูล
+
+function initializeDatabase() {
+
+  return withScriptLock(() => {
+
+    const ss = getSpreadsheet();
+
+    const nowIso = new Date().toISOString();
+
+    migrateDatabaseSchema();
+
+    // --------------------------------------------------------
+    // 13.1 Default system settings
+    // --------------------------------------------------------
+
+    const settings = getSheetDataAsObjects(
+      "SystemSettings"
+    );
+
+    const existingKeys = new Set(
+      settings.map(s => String(s.setting_key))
+    );
+
+    const defaultSettings = [
+
+      {
+        setting_key: "SCHEMA_VERSION",
+        setting_value: SCHEMA_VERSION,
+        updated_at: nowIso
+      },
+
+      {
+        setting_key: "PASSING_SCORE_PERCENT",
+        setting_value: "60",
+        updated_at: nowIso
+      },
+
+      {
+        setting_key: "HEARTBEAT_INTERVAL_MS",
+        setting_value: "10000",
+        updated_at: nowIso
+      },
+
+      {
+        setting_key: "DEFAULT_HEARTS",
+        setting_value: "5",
+        updated_at: nowIso
+      },
+
+      {
+        setting_key: "POINTS_PER_QUESTION",
+        setting_value: "100",
+        updated_at: nowIso
+      }
+
+    ];
+
+    defaultSettings.forEach(item => {
+
+      if (!existingKeys.has(item.setting_key)) {
+
+        appendRowObject(
+          "SystemSettings",
+          item
+        );
+
+      } else if (
+        item.setting_key === "SCHEMA_VERSION"
+      ) {
+
+        updateRowById(
+          "SystemSettings",
+          "setting_key",
+          "SCHEMA_VERSION",
+          {
+            setting_value: SCHEMA_VERSION,
+            updated_at: nowIso
+          }
+        );
+
+      }
+
+    });
+
+
+    // --------------------------------------------------------
+    // 13.2 Verify existing admin configuration
+    // --------------------------------------------------------
+
+    // ไม่เปลี่ยนรหัสผ่านแอดมินเดิม
+    // ไม่สร้างรหัสผ่านตายตัวอัตโนมัติ
+
+    const props = PropertiesService
+      .getScriptProperties();
+
+    if (
+      !props.getProperty("ADMIN_SALT") ||
+      !props.getProperty("ADMIN_PASSCODE_HASH")
+    ) {
+
+      console.warn(
+        "ยังไม่ได้ตั้งค่ารหัสผ่านผู้ดูแลระบบ"
+      );
+
+    }
+
+    const admins = getSheetDataAsObjects("Admins");
+
+    if (admins.length === 0) {
+
+      console.warn(
+        "ยังไม่มีบัญชีผู้ดูแลระบบในตาราง Admins"
+      );
+
+    }
+
+
+    // --------------------------------------------------------
+    // 13.3 Default demo room
+    // --------------------------------------------------------
+
+    const rooms = getSheetDataAsObjects("GameRooms");
+
+    if (rooms.length === 0) {
+
+      appendRowObject("GameRooms", {
+
+        room_id: "ROOM_DEMO01",
+        room_pin: "1234",
+
+        activity_name:
+          "ปฐมนิเทศการใช้ห้องสมุด BUU Library (Demo)",
+
+        description:
+          "ห้องทดสอบระบบการเรียนรู้ทักษะสารสนเทศและสืบค้นทรัพยากรห้องสมุด",
+
+        stage_id: "STG_01",
+        room_status: "OPEN",
+        created_at: nowIso,
+        activity_date: nowIso.split("T")[0],
+        pretest_status: "PENDING",
+        posttest_status: "PENDING"
+
+      });
+
+    }
+
+
+    // --------------------------------------------------------
+    // 13.4 Default stages and questions
+    // --------------------------------------------------------
+
+    const stages = getSheetDataAsObjects("Stages");
+    const questions = getSheetDataAsObjects("Questions");
+
+    if (
+      stages.length === 0 &&
+      questions.length === 0 &&
+      typeof seedDefaultStagesAndQuestions === "function"
+    ) {
+
+      seedDefaultStagesAndQuestions();
+
+    }
+
+    invalidateAllCaches();
+
+    return {
+
+      schema_version: SCHEMA_VERSION,
+      spreadsheet_id: ss.getId(),
+      spreadsheet_url: ss.getUrl()
+
+    };
+
+  });
+
+}
+
+
+// ============================================================
+// 14. READ SHEET AS OBJECTS
+// ============================================================
+
+function getSheetDataAsObjects(
+  sheetName,
+  useCache = false
+) {
+
+  const cacheKey = "SHEET_DATA_" + sheetName;
+  const scoped = DB_LOBBY_READ_CACHE_ && DB_LOCK_DEPTH_ === 0;
+  if (scoped && DB_LOBBY_READ_CACHE_.has(sheetName)) {
+    return JSON.parse(DB_LOBBY_READ_CACHE_.get(sheetName));
+  }
+
+  const allowCache =
+    useCache &&
+    DB_LOCK_DEPTH_ === 0 &&
+    !DB_NO_CACHE_TABLES_.has(sheetName);
+
+  if (allowCache) {
+
+    const cached = getCachedData(cacheKey);
+
+    if (cached !== null) {
+      return cached;
+    }
+
+  }
+
+  const sheet = getDatabaseSheet_(sheetName);
+
+  const lastRow = sheet.getLastRow();
+  const lastCol = sheet.getLastColumn();
+
+  if (lastCol === 0) {
+    return [];
+  }
+
+  const values = sheet.getRange(
+    1,
+    1,
+    Math.max(lastRow, 1),
+    lastCol
+  ).getValues();
+
+  const headers = values[0].map(
+    value => String(value).trim()
+  );
+
+  validateSheetHeaders_(sheetName, headers);
+
+  const rows = [];
+
+  for (let i = 1; i < values.length; i++) {
+
+    const row = values[i];
+
+    if (
+      row.every(
+        cell => cell === "" ||
+                cell === null ||
+                cell === undefined
+      )
+    ) {
+      continue;
+    }
+
+    const obj = {};
+
+    headers.forEach((header, index) => {
+
+      if (
+        header &&
+        header !== "__proto__" &&
+        header !== "constructor" &&
+        header !== "prototype"
+      ) {
+
+        obj[header] = databaseReadValue_(
+          row[index]
+        );
+
+      }
+
+    });
+
+    rows.push(obj);
+
+  }
+
+  if (allowCache) {
+
+    setCachedData(
+      cacheKey,
+      rows,
+      CACHE_TTL_SECONDS
+    );
+
+  }
+
+  if (scoped) DB_LOBBY_READ_CACHE_.set(sheetName, JSON.stringify(rows));
+  return rows;
+
+}
+
+
+// ============================================================
+// 15. APPEND SINGLE ROW
+// ============================================================
+
+function appendRowObject(sheetName, obj) {
+
+  return withScriptLock(() => {
+
+    const sheet = getDatabaseSheet_(sheetName);
+
+    const headers = getSheetHeaders_(sheet);
+
+    validateSheetHeaders_(sheetName, headers);
+
+    const rowValues = headers.map(header => {
+
+      if (!header) {
+        return "";
+      }
+
+      return databaseCellValue_(
+        Object.prototype.hasOwnProperty.call(obj, header)
+          ? obj[header]
+          : ""
+      );
+
+    });
+
+    const targetRow = sheet.getLastRow() + 1;
+
+    ensureSheetCapacity_(
+      sheet,
+      targetRow,
+      headers.length
+    );
+
+    sheet.getRange(
+      targetRow,
+      1,
+      1,
+      headers.length
+    ).setValues([rowValues]);
+
+    invalidateCache(
+      "SHEET_DATA_" + sheetName
+    );
+
+    return obj;
+
+  });
+
+}
+
+
+// ============================================================
+// 16. APPEND MULTIPLE ROWS
+// ============================================================
+
+function appendRowObjectsBatch(
+  sheetName,
+  objectsArray
+) {
+
+  if (
+    !Array.isArray(objectsArray) ||
+    objectsArray.length === 0
+  ) {
+    return [];
+  }
+
+  return withScriptLock(() => {
+
+    const sheet = getDatabaseSheet_(sheetName);
+
+    const headers = getSheetHeaders_(sheet);
+
+    validateSheetHeaders_(sheetName, headers);
+
+    const matrix = objectsArray.map(obj =>
+
+      headers.map(header =>
+
+        databaseCellValue_(
+          header &&
+          Object.prototype.hasOwnProperty.call(obj, header)
+            ? obj[header]
+            : ""
+        )
+
+      )
+
+    );
+
+    const startRow = sheet.getLastRow() + 1;
+
+    ensureSheetCapacity_(
+      sheet,
+      startRow + matrix.length - 1,
+      headers.length
+    );
+
+    sheet.getRange(
+      startRow,
+      1,
+      matrix.length,
+      headers.length
+    ).setValues(matrix);
+
+    invalidateCache(
+      "SHEET_DATA_" + sheetName
+    );
+
+    return objectsArray;
+
+  });
+
+}
+
+
+// ============================================================
+// 17. UPDATE ROW BY ID
+// ============================================================
+
+function updateRowById(
+  sheetName,
+  idCol,
+  idVal,
+  updatesObj
+) {
+
+  return withScriptLock(() => {
+
+    const sheet = getDatabaseSheet_(sheetName);
+
+    const headers = getSheetHeaders_(sheet);
+
+    validateSheetHeaders_(sheetName, headers);
+
+    const idIndex = headers.indexOf(idCol);
+
+    if (idIndex === -1) {
+
+      throw new Error(
+        "ไม่พบคอลัมน์ " + idCol +
+        " ในตาราง " + sheetName
+      );
+
+    }
+
+    const lastRow = sheet.getLastRow();
+
+    if (lastRow <= 1) {
+      return null;
+    }
+
+    const ids = sheet.getRange(
+      2,
+      idIndex + 1,
+      lastRow - 1,
+      1
+    ).getValues();
+
+    const index = ids.findIndex(row =>
+      String(row[0]) === String(idVal)
+    );
+
+    if (index === -1) {
+      return null;
+    }
+
+    const rowNumber = index + 2;
+
+    // ตรวจสอบชื่อคอลัมน์ก่อนเขียน
+
+    Object.keys(updatesObj).forEach(key => {
+
+      if (!headers.includes(key)) {
+
+        throw new Error(
+          "ไม่พบคอลัมน์ " + key +
+          " ในตาราง " + sheetName
+        );
+
+      }
+
+    });
+
+    // เขียนเฉพาะเซลล์ที่ต้องแก้ไข
+    // ไม่เขียนทับสูตรหรือคอลัมน์อื่น
+
+    Object.keys(updatesObj).forEach(key => {
+
+      const colIndex = headers.indexOf(key);
+
+      sheet.getRange(
+        rowNumber,
+        colIndex + 1
+      ).setValue(
+        databaseCellValue_(updatesObj[key])
+      );
+
+    });
+
+    const updatedValues = sheet.getRange(
+      rowNumber,
+      1,
+      1,
+      headers.length
+    ).getValues()[0];
+
+    const updatedRecord = {};
+
+    headers.forEach((header, i) => {
+
+      if (header) {
+
+        updatedRecord[header] =
+          databaseReadValue_(updatedValues[i]);
+
+      }
+
+    });
+
+    invalidateCache(
+      "SHEET_DATA_" + sheetName
+    );
+
+    return updatedRecord;
+
+  });
+
+}
+
+
+// ============================================================
+// 18. DELETE ROW BY ID
+// ============================================================
+
+function deleteRowById(
+  sheetName,
+  idCol,
+  idVal
+) {
+
+  return withScriptLock(() => {
+
+    const sheet = getSpreadsheet()
+      .getSheetByName(sheetName);
+
+    if (!sheet) {
+      return false;
+    }
+
+    const lastRow = sheet.getLastRow();
+
+    if (lastRow <= 1) {
+      return false;
+    }
+
+    const headers = getSheetHeaders_(sheet);
+
+    const idIndex = headers.indexOf(idCol);
+
+    if (idIndex === -1) {
+      return false;
+    }
+
+    const ids = sheet.getRange(
+      2,
+      idIndex + 1,
+      lastRow - 1,
+      1
+    ).getValues();
+
+    const index = ids.findIndex(row =>
+      String(row[0]) === String(idVal)
+    );
+
+    if (index === -1) {
+      return false;
+    }
+
+    sheet.deleteRow(index + 2);
+
+    invalidateCache(
+      "SHEET_DATA_" + sheetName
+    );
+
+    return true;
+
+  });
+
+}
+
+
+// ============================================================
+// 19. REPLACE SHEET DATA
+// ============================================================
+
+// ใช้สำหรับระบบ Backup / Restore / Reorder
+// เป็นฟังก์ชันเขียนทับข้อมูล ไม่ใช่ฟังก์ชันทดสอบ
+
+function replaceSheetData(
+  sheetName,
+  objectsArray
+) {
+
+  if (!Array.isArray(objectsArray)) {
+    throw new Error("Invalid replacement data");
+  }
+
+  return withScriptLock(() => {
+
+    const sheet = getDatabaseSheet_(sheetName);
+
+    const headers = getSheetHeaders_(sheet);
+
+    validateSheetHeaders_(sheetName, headers);
+
+    const oldLastRow = sheet.getLastRow();
+
+    // เตรียมข้อมูลก่อนแก้ไขตาราง
+
+    const matrix = objectsArray.map(obj =>
+
+      headers.map(header =>
+
+        databaseCellValue_(
+          header &&
+          Object.prototype.hasOwnProperty.call(obj, header)
+            ? obj[header]
+            : ""
+        )
+
+      )
+
+    );
+
+    if (matrix.length > 0) {
+
+      ensureSheetCapacity_(
+        sheet,
+        matrix.length + 1,
+        headers.length
+      );
+
+      sheet.getRange(
+        2,
+        1,
+        matrix.length,
+        headers.length
+      ).setValues(matrix);
+
+    }
+
+    // ล้างเฉพาะแถวเดิมส่วนที่เกิน
+
+    const firstExtraRow = matrix.length + 2;
+
+    if (oldLastRow >= firstExtraRow) {
+
+      sheet.getRange(
+        firstExtraRow,
+        1,
+        oldLastRow - firstExtraRow + 1,
+        headers.length
+      ).clearContent();
+
+    }
+
+    invalidateCache(
+      "SHEET_DATA_" + sheetName
+    );
+
+  });
+
+}
+
+
+// ============================================================
+// 20. GET CACHE
+// ============================================================
+
+function getCachedData(key) {
+
+  try {
+
+    const raw = CacheService
+      .getScriptCache()
+      .get(key);
+
+    if (!raw) {
+      return null;
+    }
+
+    return JSON.parse(raw);
+
+  } catch (err) {
+
+    return null;
+
+  }
+
+}
+
+
+// ============================================================
+// 21. SET CACHE
+// ============================================================
+
+function setCachedData(
+  key,
+  value,
+  ttlSeconds = CACHE_TTL_SECONDS
+) {
+
+  try {
+
+    const serialized = JSON.stringify(value);
+
+    const bytes = Utilities
+      .newBlob(serialized)
+      .getBytes()
+      .length;
+
+    if (bytes < 95000) {
+
+      CacheService
+        .getScriptCache()
+        .put(
+          key,
+          serialized,
+          Math.max(
+            1,
+            Math.min(
+              Number(ttlSeconds) || CACHE_TTL_SECONDS,
+              21600
+            )
+          )
+        );
+
+    }
+
+  } catch (err) {
+
+    // Cache เป็นตัวช่วยเพิ่มประสิทธิภาพ
+    // หาก Cache ล้มเหลวให้ระบบทำงานต่อได้
+
+  }
+
+}
+
+
+// ============================================================
+// 22. INVALIDATE CACHE
+// ============================================================
+
+function invalidateCache(key) {
+
+  try {
+
+    CacheService
+      .getScriptCache()
+      .remove(key);
+
+  } catch (err) {
+
+    // Ignore cache error
+
+  }
+
+}
+
+
+// ============================================================
+// 23. INVALIDATE ALL CACHES
+// ============================================================
+
+function invalidateAllCaches() {
+
+  try {
+
+    const keys = Object.keys(DB_SCHEMA).map(
+      name => "SHEET_DATA_" + name
+    );
+
+    CacheService
+      .getScriptCache()
+      .removeAll(keys);
+
+  } catch (err) {
+
+    // Ignore cache error
+
+  }
+
+}
+
+
+// ============================================================
+// 24. MIGRATE GOOGLE PLAYER ACCOUNTS
+// ============================================================
+
+// ผูกเฉพาะ Free Play เดิมที่ participant_id
+// ตรงกับ account_id และตรวจสอบ Firebase UID ได้
+//
+// ไม่ผูกบัญชีจากชื่อเล่น
+// ไม่ผูกบัญชีจาก IP
+// ไม่ผูกบัญชีจาก Device ID
+// ไม่แก้ไขประวัติคะแนนเดิม
+
+function migrateGooglePlayerAccounts() {
+
+  return withScriptLock(() => {
+
+    const accounts = getSheetDataAsObjects(
+      "PlayerAccounts"
+    );
+
+    const participants = getSheetDataAsObjects(
+      "Participants"
+    );
+
+    const validAccounts = new Map();
+
+    accounts.forEach(account => {
+
+      const uid = String(
+        account.firebase_uid || ""
+      );
+
+      const accountId = String(
+        account.account_id || ""
+      );
+
+      if (
+        uid &&
+        typeof playerAccountId_ === "function" &&
+        playerAccountId_(uid) === accountId
+      ) {
+
+        validAccounts.set(
+          accountId,
+          account
+        );
+
+      }
+
+    });
+
+    let updated = 0;
+    let alreadyLinked = 0;
+    let skipped = 0;
+    let conflicts = 0;
+
+    participants.forEach(participant => {
+
+      const participantId = String(
+        participant.participant_id || ""
+      );
+
+      const existingAccountId = String(
+        participant.account_id || ""
+      );
+
+      const roomId = String(
+        participant.room_id || ""
+      );
+
+      if (existingAccountId) {
+
+        if (
+          !validAccounts.has(existingAccountId) ||
+          (
+            roomId === "FREE_PLAY" &&
+            existingAccountId !== participantId
+          )
+        ) {
+
+          conflicts++;
+
+        } else {
+
+          alreadyLinked++;
+
+        }
+
+        return;
+
+      }
+
+      if (
+        roomId === "FREE_PLAY" &&
+        validAccounts.has(participantId)
+      ) {
+
+        const result = updateRowById(
+
+          "Participants",
+
+          "participant_id",
+
+          participantId,
+
+          {
+            account_id: participantId
+          }
+
+        );
+
+        if (result) {
+          updated++;
+        }
+
+      } else {
+
+        skipped++;
+
+      }
+
+    });
+
+    const result = {
+
+      total_accounts: accounts.length,
+      total_participants: participants.length,
+      updated: updated,
+      already_linked: alreadyLinked,
+      skipped: skipped,
+      conflicts: conflicts
+
+    };
+
+    console.log("==========================");
+    console.log("GOOGLE ACCOUNT MIGRATION");
+    console.log("==========================");
+
+    console.log(
+      "TOTAL ACCOUNTS: " + accounts.length
+    );
+
+    console.log(
+      "TOTAL PARTICIPANTS: " + participants.length
+    );
+
+    console.log("UPDATED: " + updated);
+    console.log("ALREADY LINKED: " + alreadyLinked);
+    console.log("SKIPPED: " + skipped);
+    console.log("CONFLICTS: " + conflicts);
+
+    return result;
+
+  });
+
+}
+
+
+// ============================================================
+// 25. TEST DATABASE CONNECTION
+// ============================================================
+
+// Read-only test
+// ไม่เพิ่ม ไม่แก้ไข ไม่ลบข้อมูล
+
+function testDatabaseConnection() {
+
+  const ss = getSpreadsheet();
+
+  const requiredSheets = Object.keys(DB_SCHEMA);
+
+  let passed = 0;
+  let missing = 0;
+
+  console.log("==========================");
+  console.log("DATABASE CONNECTION TEST");
+  console.log("==========================");
+
+  console.log("Database: " + ss.getName());
+
+  requiredSheets.forEach(name => {
+
+    const sheet = ss.getSheetByName(name);
+
+    if (sheet) {
+
+      passed++;
+
+      console.log(
+
+        "OK: " + name +
+
+        " | Columns: " +
+
+        sheet.getLastColumn() +
+
+        " | Data rows: " +
+
+        Math.max(
+          0,
+          sheet.getLastRow() - 1
+        )
+
+      );
+
+    } else {
+
+      missing++;
+
+      console.error("MISSING: " + name);
+
+    }
+
+  });
+
+  console.log("==========================");
+  console.log("PASSED: " + passed);
+  console.log("MISSING: " + missing);
+  console.log("TOTAL: " + requiredSheets.length);
+
+  if (missing === 0) {
+
+    console.log(
+      "SUCCESS: Database connected"
+    );
+
+  }
+
+  return {
+
+    passed: passed,
+    missing: missing,
+    total: requiredSheets.length
+
+  };
+
+}
+
+
+// ============================================================
+// 26. TEST DATABASE SCHEMA
+// ============================================================
+
+// ตรวจสอบทุกตารางและทุกคอลัมน์
+// ไม่เขียนข้อมูลลง Google Sheets
+
+function testDatabaseSchema() {
+
+  const ss = getSpreadsheet();
+
+  let passed = 0;
+  let missing = 0;
+
+  const issues = [];
+
+  console.log("==========================");
+  console.log("DATABASE SCHEMA TEST");
+  console.log("==========================");
+
+  Object.keys(DB_SCHEMA).forEach(name => {
+
+    const sheet = ss.getSheetByName(name);
+
+    if (!sheet) {
+
+      missing++;
+
+      issues.push(
+        "Missing sheet: " + name
+      );
+
+      console.error(
+        "MISSING SHEET: " + name
+      );
+
+      return;
+
+    }
+
+    const headers = getSheetHeaders_(sheet);
+
+    try {
+
+      validateSheetHeaders_(name, headers);
+
+      passed++;
+
+      console.log(
+
+        "PASS: " + name +
+
+        " | Required columns: " +
+
+        DB_SCHEMA[name].length
+
+      );
+
+    } catch (err) {
+
+      missing++;
+
+      issues.push(
+        String(err.message || err)
+      );
+
+      console.error(
+        "FAIL: " + name +
+        " | " + String(err.message || err)
+      );
+
+    }
+
+  });
+
+  console.log("==========================");
+  console.log("PASSED: " + passed);
+  console.log("MISSING: " + missing);
+  console.log("TOTAL: " + Object.keys(DB_SCHEMA).length);
+
+  if (missing === 0) {
+
+    console.log(
+      "SUCCESS: All database schemas are valid"
+    );
+
+  }
+
+  return {
+
+    passed: passed,
+    missing: missing,
+    total: Object.keys(DB_SCHEMA).length,
+    issues: issues
+
+  };
+
+}
+
+
+// ============================================================
+// 27. TEST GOOGLE ACCOUNT SCHEMA
+// ============================================================
+
+function testGoogleAccountSchema() {
+
+  const ss = getSpreadsheet();
+
+  const required = {
+
+    PlayerAccounts: [
+      "account_id",
+      "firebase_uid",
+      "player_name",
+      "status"
+    ],
+
+    Participants: [
+      "participant_id",
+      "account_id",
+      "room_id",
+      "player_name"
+    ],
+
+    GameAttempts: [
+      "attempt_id",
+      "participant_id",
+      "room_id",
+      "session_id"
+    ],
+
+    Answers: [
+      "answer_id",
+      "attempt_id",
+      "question_id"
+    ],
+
+    Leaderboards: [
+      "leaderboard_id",
+      "attempt_id",
+      "participant_id"
+    ],
+
+    PlayerCheckpoints: [
+      "checkpoint_id",
+      "participant_id",
+      "attempt_id"
+    ]
+
+  };
+
+  let passed = 0;
+  let missing = 0;
+
+  console.log("==========================");
+  console.log("GOOGLE ACCOUNT SCHEMA TEST");
+  console.log("==========================");
+
+  Object.keys(required).forEach(name => {
+
+    const sheet = ss.getSheetByName(name);
+
+    const headers = sheet
+      ? getSheetHeaders_(sheet)
+      : [];
+
+    required[name].forEach(column => {
+
+      if (headers.includes(column)) {
+
+        passed++;
+
+        console.log(
+          "PASS: " + name + "." + column
+        );
+
+      } else {
+
+        missing++;
+
+        console.error(
+          "MISSING: " + name + "." + column
+        );
+
+      }
+
+    });
+
+  });
+
+  console.log("==========================");
+  console.log("PASSED: " + passed);
+  console.log("MISSING: " + missing);
+  console.log("TOTAL: " + (passed + missing));
+
+  return {
+
+    passed: passed,
+    missing: missing,
+    total: passed + missing
+
+  };
+
+}
+
+
+// ============================================================
+// END OF Database.gs
+// BUU LIBRARY QUEST
+// ============================================================

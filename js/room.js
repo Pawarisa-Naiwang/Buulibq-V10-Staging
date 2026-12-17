@@ -989,6 +989,29 @@ function isRoomAttemptCompleted(attempt) {
 // 14. OPEN ROOM LOBBY
 // ============================================================
 
+function rememberPlace(place) {
+  try {
+    sessionStorage.setItem("buu-place", JSON.stringify(place));
+  } catch (_) {}
+}
+
+async function restoreRememberedPlace() {
+  let place = null;
+  try {
+    place = JSON.parse(sessionStorage.getItem("buu-place") || "null");
+  } catch (_) {
+    place = null;
+  }
+  if (!place || place.kind === "menu") return;
+  if (place.kind === "lobby" && place.room && place.participant) {
+    openRoomLobby(place.room, place.participant, place.stage || null);
+    return;
+  }
+  if (place.kind === "game" && place.stageId && typeof startStage === "function") {
+    await startStage(place.stageId, place.sessionMeta || null);
+  }
+}
+
 function openRoomLobby(
   room,
   participant,
@@ -1012,6 +1035,13 @@ function openRoomLobby(
     );
 
   lobbyStartedSessionId = "";
+
+  rememberPlace({
+    kind: "lobby",
+    room: room,
+    participant: participant,
+    stage: stage || currentLobbyStage || null
+  });
 
   Game.state = "LOBBY";
 
@@ -1202,6 +1232,19 @@ function renderLobbyStatus(
     attemptText =
       "✔️ ผ่านรอบ PRE-TEST แล้ว " +
       "(รอ POST-TEST)";
+  }
+
+  const prePercent = Number(progress?.pre_percent);
+  const postPercent = Number(progress?.post_percent);
+  const percentDiff = Number(progress?.percent_diff);
+  if (Number.isFinite(prePercent) || Number.isFinite(postPercent)) {
+    const preText = Number.isFinite(prePercent) ? prePercent.toFixed(2) + "%" : "-";
+    const postText = Number.isFinite(postPercent) ? postPercent.toFixed(2) + "%" : "-";
+    const diffText = Number.isFinite(percentDiff)
+      ? (percentDiff > 0 ? "+" : "") + percentDiff.toFixed(2) + " จุดเปอร์เซ็นต์"
+      : "รอผลทั้งสองรอบ";
+    if (progress?.post_level) attemptText += " • ระดับ " + progress.post_level;
+    attemptText += " • PRE " + preText + " / POST " + postText + " • ผลต่าง " + diffText;
   }
 
   roomSetText(

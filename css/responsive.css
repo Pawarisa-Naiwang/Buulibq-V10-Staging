@@ -1,3 +1,50 @@
+@media (max-width: 640px) {
+  #hudOverlay {
+    padding-top: 6px;
+  }
+  #hudOverlay .hud-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 6px;
+  }
+  #hudOverlay .hud-player-card {
+    grid-column: 1;
+    grid-row: 1;
+    max-width: 46vw;
+    width: auto;
+    padding: 6px 8px;
+  }
+  #hudOverlay .hud-progress-card {
+    grid-column: 2;
+    grid-row: 1;
+    order: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+  }
+  #hudOverlay .hud-controls-card {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: end;
+    width: max-content;
+    max-width: 100%;
+    gap: 4px;
+    padding: 4px 6px;
+  }
+  #hudOverlay .hud-controls-card button {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+  #hudOverlay .hud-progress-card > div {
+    padding: 4px 8px;
+    border-radius: 12px;
+  }
+  #hudOverlay .hud-ruler {
+    height: 0.5rem;
+  }
+}
+
 /* Responsive Quiz Modal for Portrait Mobile */
 @media (max-width: 600px) {
   #quizModalCard {

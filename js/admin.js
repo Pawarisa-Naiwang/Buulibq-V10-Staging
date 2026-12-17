@@ -109,6 +109,51 @@ function formatAdminDate(value) {
   });
 }
 
+function adminLogDay(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Bangkok",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(date);
+}
+
+function adminLoginHistory(title, rows, accountKey) {
+  const details = createAdminUIElement(
+    "details",
+    "bg-white border border-slate-200 rounded-2xl p-3"
+  );
+  const summary = document.createElement("summary");
+  summary.className = "cursor-pointer font-extrabold text-slate-800";
+  summary.textContent = title + " (" + rows.length + ")";
+  const filterRow = createAdminUIElement(
+    "div",
+    "mt-3 flex flex-wrap items-center gap-2"
+  );
+  const filter = document.createElement("input");
+  filter.type = "date";
+  filter.className = "px-3 py-2 border border-slate-300 rounded-xl text-sm";
+  filterRow.append(
+    createAdminUIElement("span", "text-xs font-bold text-slate-600", "กรองวันที่"),
+    filter
+  );
+  const host = createAdminUIElement("div", "mt-3 overflow-x-auto");
+  const render = () => {
+    const day = filter.value;
+    const filtered = rows.filter(row => !day || adminLogDay(row.created_at) === day);
+    host.replaceChildren(adminTable(
+      ["วันเวลา", "บัญชี"],
+      filtered.map(row => [formatAdminDate(row.created_at), row[accountKey] || "-"])
+    ));
+  };
+  filter.addEventListener("change", render);
+  details.append(summary, filterRow, host);
+  render();
+  return details;
+}
+
 function adminToday() {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Bangkok",
@@ -1051,10 +1096,16 @@ async function renderBackendAdminOverview(
     adminHeading("Dashboard Overview"),
     grid,
     shortcuts,
-    adminHeading("ประวัติการเข้าสู่ระบบ Admin"),
-    adminTable(["วันเวลา", "Admin"], (data.admin_login_logs || []).map(x=>[formatAdminDate(x.created_at),x.admin_id])),
-    adminHeading("ประวัติการเข้าสู่ระบบผู้เล่น"),
-    adminTable(["วันเวลา", "บัญชีผู้เล่น"], (data.player_login_logs || []).map(x=>[formatAdminDate(x.created_at),x.participant_id])),
+    adminLoginHistory(
+      "ประวัติการเข้าสู่ระบบ Admin",
+      Array.isArray(data.admin_login_logs) ? data.admin_login_logs : [],
+      "admin_id"
+    ),
+    adminLoginHistory(
+      "ประวัติการเข้าสู่ระบบผู้เล่น",
+      Array.isArray(data.player_login_logs) ? data.player_login_logs : [],
+      "participant_id"
+    ),
     adminHeading("กิจกรรมล่าสุด"),
     adminTable(
       ["วันเวลา", "Admin", "คำสั่ง", "รายละเอียด"],
@@ -1124,6 +1175,32 @@ function adminRenderRoomEditor(
     "date"
   );
 
+  const passing = adminInput(
+    room?.passing_percent ?? 60,
+    "number"
+  );
+  passing.min = "0";
+  passing.max = "100";
+  passing.step = "1";
+  passing.disabled = Boolean(room?.passing_locked);
+  const passingHint = createAdminUIElement(
+    "p",
+    "text-xs font-bold text-purple-800",
+    ""
+  );
+  const refreshPassingHint = () => {
+    const selected = stages.find(item => item.stage_id === stage.value);
+    const total = Math.max(0, Math.floor(Number(selected?.question_limit) || 0));
+    const percent = Math.min(100, Math.max(0, Math.round(Number(passing.value))));
+    const minimum = total ? Math.ceil(total * percent / 100) : null;
+    passingHint.textContent = minimum == null
+      ? "เกณฑ์ผ่าน " + percent + "% ของจำนวนข้อในด่าน"
+      : "ต้องตอบถูกอย่างน้อย " + minimum + " จาก " + total + " ข้อ (" + percent + "%)";
+  };
+  stage.addEventListener("change", refreshPassingHint);
+  passing.addEventListener("input", refreshPassingHint);
+  refreshPassingHint();
+
   const actions = adminActions();
 
   if (!editing) {
@@ -1152,11 +1229,20 @@ function adminRenderRoomEditor(
             2000,
             false
           ),
-          activity_date: date.value
+          activity_date: date.value,
+          passing_percent: Math.round(Number(passing.value))
         };
 
         if (!payload.activity_date) {
           throw new Error("กรุณาเลือกวันที่จัดกิจกรรม");
+        }
+
+        if (!Number.isInteger(payload.passing_percent) || payload.passing_percent < 0 || payload.passing_percent > 100) {
+          throw new Error("เกณฑ์ผ่านต้องเป็นจำนวนเต็ม 0–100");
+        }
+
+        if (editing && room.passing_locked) {
+          delete payload.passing_percent;
         }
 
         if (!editing) {
@@ -1219,6 +1305,8 @@ function adminRenderRoomEditor(
     adminField("ด่าน", stage),
     adminField("รายละเอียด", description),
     adminField("วันที่จัดกิจกรรม", date),
+    adminField("เกณฑ์ผ่าน (%)", passing),
+    passingHint,
     actions
   );
 
@@ -1282,6 +1370,14 @@ async function renderBackendRoomManagement(
         window.selectAdminReportRoom(room.room_id);
         openAdminDashboard("reports");
       }),
+      adminRedButton("ลบห้อง", () =>
+        adminMutation(
+          container,
+          requestId,
+          () => AdminAPI.deleteRoom({ room_id: room.room_id }),
+          "ลบห้อง PIN " + room.room_pin + " และข้อมูลห้องนี้?"
+        )
+      ),
       adminGrayButton("แก้ไข", () => {
         adminRenderRoomEditor(
           editor,
@@ -1338,7 +1434,10 @@ async function renderBackendRoomManagement(
         "text-xs font-bold text-purple-800",
         "สถานะ: " + room.room_status +
         " | PRE: " + room.pretest_status +
-        " | POST: " + room.posttest_status
+        " | POST: " + room.posttest_status +
+        " | เกณฑ์ผ่าน: " + (room.passing_percent ?? 60) + "%" +
+        (room.min_correct_answers ? " (อย่างน้อย " + room.min_correct_answers + " ข้อ)" : "") +
+        (room.passing_locked ? " | ล็อกเกณฑ์แล้ว" : "")
       ),
       actions
     );
@@ -1716,36 +1815,19 @@ function adminRenderStageEditor(
   const description = adminTextarea(stage?.description || "");
 
   const themes = [
-    "opac",
-    "explorer",
-    "haunted",
-    "master",
-    "pastel-lavender",
-    "mint-sky",
-    "peach-cream",
-    "royal-twilight"
+    { value: "opac", label: "OPAC ห้องสมุดยามค่ำ" },
+    { value: "explorer", label: "Explorer ห้องสำรวจ" },
+    { value: "haunted", label: "Haunted ห้องลึกลับ" },
+    { value: "christmas", label: "Christmas ห้องสมุดคริสต์มาส" }
   ];
 
-  if (stage?.theme && !themes.includes(stage.theme)) {
-    themes.push(stage.theme);
+  if (stage?.theme && !themes.some(item => item.value === stage.theme)) {
+    themes.push({ value: stage.theme, label: stage.theme });
   }
 
   const theme = adminSelect(
-    themes.map(value => ({
-      value,
-      label: value
-    })),
+    themes,
     stage?.theme || "explorer"
-  );
-
-  const background = adminInput(
-    stage?.background || "",
-    "url"
-  );
-
-  const character = adminInput(
-    stage?.character_image || "",
-    "url"
   );
 
   const limit = adminInput(
@@ -1786,8 +1868,6 @@ function adminRenderStageEditor(
           false
         ),
         theme: theme.value,
-        background: adminImageURL(background.value),
-        character_image: adminImageURL(character.value),
         question_limit: adminInteger(
           limit.value,
           "จำนวนคำถาม",
@@ -1840,8 +1920,6 @@ function adminRenderStageEditor(
     adminField("ชื่อด่าน", name),
     adminField("รายละเอียด", description),
     adminField("ธีม", theme),
-    adminField("URL ฉากหลัง", background),
-    adminField("URL ตัวละคร", character),
     adminField("จำนวนคำถามต่อเกม", limit),
     adminField("สถานะ", status),
     actions
@@ -2349,15 +2427,19 @@ async function renderBackendAdminQuestions(
   saveImport.disabled = true;
   importFile.addEventListener('change',()=>{saveImport.disabled=!importFile.files.length;importNotice.textContent=importFile.files.length?'เลือกไฟล์แล้ว: '+importFile.files[0].name:'ยังไม่ได้เลือกไฟล์';});
   importFile.hidden = true;
-  const fileActions = createAdminUIElement("div", "flex flex-wrap items-center gap-2");
-  fileActions.append(importFile, adminGrayButton("Import JSON", () => importFile.click()));
-  toolbar.append(fileActions, importNotice);
-
+  const fileActions = createAdminUIElement("div", "flex flex-row flex-nowrap items-center gap-2 overflow-x-auto");
   const exportScope=adminSelect([{value:'STAGE',label:'ด่านนี้'},{value:'ALL',label:'ทั้งหมด'}],'STAGE');
-  fileActions.append(exportScope,adminGrayButton('Export JSON',async()=>{
-    try{const doc=adminUnwrap(await AdminAPI.exportQuestionsJSON(exportScope.value==='STAGE'?{stage_id:stage.stage_id}:{}));const url=URL.createObjectURL(new Blob([JSON.stringify(doc,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='buulibq-questions-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){alert(e.message);}
-  }));
-  fileActions.append(saveImport);
+  exportScope.className = exportScope.className.replace("w-full", "w-auto shrink-0");
+  fileActions.append(
+    importFile,
+    adminGrayButton("Import JSON", () => importFile.click()),
+    exportScope,
+    adminGrayButton("Export JSON", async () => {
+      try{const doc=adminUnwrap(await AdminAPI.exportQuestionsJSON(exportScope.value==='STAGE'?{stage_id:stage.stage_id}:{}));const url=URL.createObjectURL(new Blob([JSON.stringify(doc,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='buulibq-questions-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){alert(e.message);}
+    }),
+    saveImport
+  );
+  toolbar.append(fileActions, importNotice);
 
 
   const activeCount = questions.filter(
@@ -2478,14 +2560,23 @@ async function renderBackendAdminQuestions(
         q => q.question_id === question.question_id
       );
 
-      card.append(
+      const meta = createAdminUIElement(
+        "div",
+        "text-xs font-bold text-purple-800",
+        "ข้อ " + question.sort_order +
+        " | " + question.score + " คะแนน | "
+      );
+
+      meta.append(
         createAdminUIElement(
-          "div",
-          "text-xs font-bold text-purple-800",
-          "ข้อ " + question.sort_order +
-          " | " + question.score + " คะแนน" +
-          " | " + (active ? "เปิดใช้งาน" : "ปิดใช้งาน")
-        ),
+          "span",
+          active ? "text-green-600" : "text-red-600",
+          active ? "เปิดใช้งาน" : "ปิดใช้งาน"
+        )
+      );
+
+      card.append(
+        meta,
         createAdminUIElement(
           "h4",
           "font-extrabold text-slate-800 whitespace-pre-wrap",
@@ -2646,10 +2737,54 @@ async function renderBackendAdminQuestions(
         () => moveQuestion(1)
       );
 
+      const remove = adminRedButton(
+        "ลบคำถาม",
+        () => adminMutation(
+          container,
+          requestId,
+          async () => {
+            await adminEnsureStageEditable(stage.stage_id);
+
+            const latest = await adminLoadQuestions(
+              stage.stage_id
+            );
+
+            const target = latest.find(q =>
+              q.question_id === question.question_id
+            );
+
+            if (!target) {
+              throw new Error("ไม่พบคำถาม");
+            }
+
+            if (
+              adminIsTrue(target.is_active) &&
+              adminStatus(stage.status) === "ACTIVE"
+            ) {
+              const remaining = latest.filter(q =>
+                q.question_id !== question.question_id &&
+                adminIsTrue(q.is_active)
+              ).length;
+
+              if (remaining < Number(stage.question_limit)) {
+                throw new Error(
+                  "จำนวนคำถามที่เปิดใช้งานจะไม่เพียงพอต่อเกม"
+                );
+              }
+            }
+
+            return AdminAPI.deleteQuestion({
+              question_id: question.question_id
+            });
+          },
+          "ลบคำถามข้อนี้ถาวรออกจากคลัง? กู้คืนไม่ได้ และไม่ใช่แค่ปิดใช้งาน"
+        )
+      );
+
       up.disabled = index <= 0;
       down.disabled = index >= questions.length - 1;
 
-      actions.append(edit, toggle, up, down);
+      actions.append(edit, toggle, up, down, remove);
 
       card.append(
         optionGrid,

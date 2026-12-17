@@ -6,7 +6,7 @@ import {
   signInWithPopup,
   signOut,
   setPersistence,
-  inMemoryPersistence,
+  browserSessionPersistence,
   onAuthStateChanged,
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 
@@ -51,9 +51,10 @@ let loginPromise = null;
 let savedNickname = "";
 let nicknameOwnerUid = "";
 
-// ไม่บันทึก Login ถาวรบนเครื่องสาธารณะ
+// จำเฉพาะในแท็บนี้ เพื่อให้รีเฟรชแล้วยังอยู่หน้าเดิม
+// ปิดแท็บแล้วต้องเข้าสู่ระบบใหม่
 
-const authReady = setPersistence(auth, inMemoryPersistence).then(() =>
+const authReady = setPersistence(auth, browserSessionPersistence).then(() =>
   auth.authStateReady(),
 );
 
@@ -294,6 +295,10 @@ window.savePlayerNickname = async function (nickname) {
 
   nicknameOwnerUid = user.uid;
 
+  try {
+    sessionStorage.setItem("buu-nickname:" + user.uid, cleanName);
+  } catch (_) {}
+
   return cleanName;
 };
 
@@ -337,10 +342,17 @@ window.logoutPlayer = async function () {
     );
   }
 
+  const uid = auth.currentUser?.uid || "";
+
   await signOut(auth);
 
   savedNickname = "";
   nicknameOwnerUid = "";
+
+  try {
+    if (uid) sessionStorage.removeItem("buu-nickname:" + uid);
+    sessionStorage.removeItem("buu-place");
+  } catch (_) {}
 };
 
 // ==================================================
@@ -468,6 +480,15 @@ authReady
 
     if (auth.currentUser) {
       try {
+        try {
+          const stored = sessionStorage.getItem(
+            "buu-nickname:" + auth.currentUser.uid,
+          );
+          if (stored && !savedNickname) {
+            savedNickname = stored;
+            nicknameOwnerUid = auth.currentUser.uid;
+          }
+        } catch (_) {}
         await requireGoogleUser();
       } catch (error) {
         if (error.code === "player/google-required") {
