@@ -1075,6 +1075,157 @@ async function submitQuizAnswer(
   );
 }
 
+let quizSaveTail = Promise.resolve();
+
+function gradeFreePlayAnswer(question, selectedIndex) {
+
+  if (
+
+    Game.playMode !== "FREE" ||
+
+    playIsAssessment() ||
+
+    !Number.isInteger(question.correctIndex) ||
+
+    question.correctIndex < 0 ||
+
+    question.correctIndex > 3
+
+  ) {
+
+    return null;
+  }
+
+  const isCorrect =
+    selectedIndex === question.correctIndex;
+
+  const pointValue =
+    Number(question.stars);
+
+  const scoreEarned = isCorrect
+
+    ? (
+        Number.isFinite(pointValue) &&
+        pointValue > 0
+          ? pointValue
+          : 100
+      )
+
+    : 0;
+
+  const totalScore =
+    (Number(Game.stars) || 0) + scoreEarned;
+
+  const hearts = Math.max(
+    0,
+    Number(Game.hearts) || 0
+  );
+
+  return {
+
+    isCorrect,
+
+    scoreEarned,
+
+    totalScore,
+
+    correctAnswer:
+      QUIZ_ANSWER_KEYS[question.correctIndex],
+
+    correctIndex: question.correctIndex,
+
+    explanation: String(
+      question.explanation || ""
+    ),
+
+    serverHearts: isCorrect
+      ? hearts
+      : Math.max(0, hearts - 1)
+  };
+}
+
+async function saveQuizAnswer(question, selectedIndex) {
+
+  try {
+
+    return await submitQuizAnswer(
+      question,
+      selectedIndex
+    );
+
+  } catch (error) {
+
+    const message = String(
+      error && error.message || ""
+    );
+
+    if (message.includes("ตอบคำถามข้อนี้แล้ว")) {
+      return null;
+    }
+
+    return submitQuizAnswer(
+      question,
+      selectedIndex
+    );
+  }
+}
+
+const quizSaveJobs = [];
+
+function enqueueQuizSave(question, selectedIndex) {
+
+  const job = {
+
+    question,
+
+    selectedIndex,
+
+    done: false
+  };
+
+  job.promise = quizSaveTail
+    .catch(() => {})
+    .then(async () => {
+
+      await saveQuizAnswer(
+        question,
+        selectedIndex
+      );
+
+      job.done = true;
+    });
+
+  quizSaveTail = job.promise;
+
+  quizSaveJobs.push(job);
+
+  return job.promise;
+}
+
+async function flushQuizSaves() {
+
+  for (const job of quizSaveJobs) {
+
+    if (job.done) {
+      continue;
+    }
+
+    try {
+
+      await job.promise;
+
+    } catch (error) {
+
+      await saveQuizAnswer(
+        job.question,
+        job.selectedIndex
+      );
+
+      job.done = true;
+    }
+  }
+}
+
 
 // ============================================================
 // 14. HANDLE CORRECT ANSWER
@@ -1402,6 +1553,61 @@ async function handleQuizAnswer(
   quizDisableOptions(true);
 
   quizDisableContinue(true);
+
+  const localResult =
+    gradeFreePlayAnswer(
+      question,
+      selectedIndex
+    );
+
+  if (localResult) {
+
+    sound.uiClick();
+
+    try {
+
+      enqueueQuizSave(
+        question,
+        selectedIndex
+      );
+
+      if (localResult.isCorrect) {
+
+        applyQuizCorrectAnswer(
+
+          book,
+
+          question,
+
+          localResult,
+
+          selectedIndex
+        );
+
+      } else {
+
+        await applyQuizWrongAnswer(
+
+          book,
+
+          question,
+
+          localResult,
+
+          selectedIndex
+        );
+      }
+
+    } finally {
+
+      book.sending = false;
+
+      quizSubmitting = false;
+    }
+
+    return;
+  }
+
   const pending = document.createElement("p");
   pending.setAttribute("role", "status");
   pending.className = "mt-2 text-sm font-bold text-purple-700";

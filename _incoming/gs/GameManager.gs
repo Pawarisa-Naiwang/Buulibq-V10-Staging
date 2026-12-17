@@ -927,22 +927,43 @@ function gameAttemptQuestions_(attempt) {
 // 15. HELPER: SANITIZE QUESTIONS
 // ============================================================
 
-function gameSanitizeQuestions_(questions) {
+function gameSanitizeQuestions_(questions, includeAnswerKey) {
 
-  return questions.map((q, index) => ({
+  return questions.map((q, index) => {
 
-    question_id: q.question_id,
-    stage_id: q.stage_id,
-    question_number: index + 1,
-    question_text: q.question_text,
-    option_a: q.option_a,
-    option_b: q.option_b,
-    option_c: q.option_c,
-    option_d: q.option_d,
-    score: gamePointValue_(q),
-    image_url: q.image_url || ""
+    const row = {
 
-  }));
+      question_id: q.question_id,
+      stage_id: q.stage_id,
+      question_number: index + 1,
+      question_text: q.question_text,
+      option_a: q.option_a,
+      option_b: q.option_b,
+      option_c: q.option_c,
+      option_d: q.option_d,
+      score: gamePointValue_(q),
+      image_url: q.image_url || ""
+
+    };
+
+    // Free Play ส่งเฉลยมาด้วย เพื่อให้หน้าเว็บตรวจทันที
+    // ห้อง PRE/POST ยังไม่ส่งเฉลย
+
+    if (includeAnswerKey === true) {
+
+      row.correct_answer = String(
+        q.correct_answer || ""
+      ).trim().toUpperCase();
+
+      row.explanation = String(
+        q.explanation || ""
+      );
+
+    }
+
+    return row;
+
+  });
 
 }
 
@@ -1259,16 +1280,15 @@ function getQuestions(payload) {
       throw new Error("ไม่พบชุดข้อสอบ");
     }
 
-    const attempts =
-      getSheetDataAsObjects("GameAttempts");
-
     let attempt = null;
 
     if (sessionId) {
 
-      const mine = attempts.filter(a =>
-
-        String(a.session_id) === sessionId &&
+      const mine = sheetRowsByCell_(
+        "GameAttempts",
+        "session_id",
+        sessionId
+      ).filter(a =>
 
         String(a.participant_id) === participantId
 
@@ -1294,19 +1314,34 @@ function getQuestions(payload) {
 
     } else {
 
-      attempt = attempts.reverse().find(a =>
+      const mine = sheetRowsByCell_(
+        "GameAttempts",
+        "participant_id",
+        participantId
+      );
 
-        String(a.participant_id) === participantId &&
+      for (let i = mine.length - 1; i >= 0; i--) {
 
-        String(a.stage_id) === stageId &&
+        const candidate = mine[i];
 
-        String(a.room_id) === "FREE_PLAY" &&
+        if (
 
-        String(a.session_type) === "FREE" &&
+          String(candidate.stage_id) === stageId &&
 
-        String(a.attempt_status) === "IN_PROGRESS"
+          String(candidate.room_id) === "FREE_PLAY" &&
 
-      ) || null;
+          String(candidate.session_type) === "FREE" &&
+
+          String(candidate.attempt_status) === "IN_PROGRESS"
+
+        ) {
+
+          attempt = candidate;
+          break;
+
+        }
+
+      }
 
     }
 
@@ -1343,25 +1378,17 @@ function getQuestions(payload) {
     if (contentJsonMode_() && !sessionId) questions = contentReadSnapshot_("ATTEMPT",attempt.attempt_id).questions;
 
     const answeredQuestionIds =
-      getColumnsAsObjects_("Answers", [
+      sheetRowsByCell_(
+        "Answers",
         "attempt_id",
-        "question_id"
-      ])
-
-        .filter(a =>
-
-          String(a.attempt_id) ===
-            String(attempt.attempt_id)
-
-        )
-
-        .map(a => a.question_id);
+        attempt.attempt_id
+      ).map(a => a.question_id);
 
     return {
 
       attempt: attempt,
 
-      questions: gameSanitizeQuestions_(questions),
+      questions: gameSanitizeQuestions_(questions, !sessionId),
 
       answered_question_ids: answeredQuestionIds
 

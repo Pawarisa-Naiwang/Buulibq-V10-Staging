@@ -750,26 +750,30 @@ function doPost(e) {
 
         }
 
-        const reg = registerFreePlayer({
+        data = withScriptLock(() => {
 
-          account_id: identity.account_id,
+          const reg = registerFreePlayer({
 
-          firebase_uid: identity.firebase_uid,
+            account_id: identity.account_id,
 
-          player_name: account.player_name,
+            firebase_uid: identity.firebase_uid,
 
-          stage_id: stageId
+            player_name: account.player_name,
 
-        });
+            stage_id: stageId
 
-        const restartAttemptId = String(
-          p.restart_attempt_id || ""
-        ).trim();
+          });
 
-        if (restartAttemptId) {
-          withScriptLock(() => {
-            const previous = getSheetDataAsObjects("GameAttempts")
-              .find(a => String(a.attempt_id) === restartAttemptId);
+          const restartAttemptId = String(
+            p.restart_attempt_id || ""
+          ).trim();
+
+          if (restartAttemptId) {
+            const previous = findObjectById_(
+              "GameAttempts",
+              "attempt_id",
+              restartAttemptId
+            );
             if (
               previous &&
               String(previous.participant_id) === String(identity.account_id) &&
@@ -781,54 +785,56 @@ function doPost(e) {
                 attempt_status: "CANCELLED",
                 completed_at: new Date().toISOString()
               });
+              SpreadsheetApp.flush();
             }
+          }
+
+          const game = getQuestions({
+
+            account_id: identity.account_id,
+
+            firebase_uid: identity.firebase_uid,
+
+            participant_id:
+              reg.participant.participant_id,
+
+            player_name: account.player_name,
+
+            room_id: "FREE_PLAY",
+
+            session_id: "",
+
+            stage_id: stageId
+
           });
-        }
 
-        const game = getQuestions({
+          if (
 
-          account_id: identity.account_id,
+            !game ||
 
-          firebase_uid: identity.firebase_uid,
+            !Array.isArray(game.questions) ||
 
-          participant_id:
-            reg.participant.participant_id,
+            !game.questions.length
 
-          player_name: account.player_name,
+          ) {
 
-          room_id: "FREE_PLAY",
+            throw new Error("ไม่มีคำถามในด่าน");
 
-          session_id: "",
+          }
 
-          stage_id: stageId
+          return {
+
+            ...questSanitizeGameQuestions_(game),
+
+            participant: reg.participant,
+
+            stage: reg.stage,
+
+            server_time: new Date().toISOString()
+
+          };
 
         });
-
-        if (
-
-          !game ||
-
-          !Array.isArray(game.questions) ||
-
-          !game.questions.length
-
-        ) {
-
-          throw new Error("ไม่มีคำถามในด่าน");
-
-        }
-
-        data = {
-
-          ...questSanitizeGameQuestions_(game),
-
-          participant: reg.participant,
-
-          stage: reg.stage,
-
-          server_time: new Date().toISOString()
-
-        };
 
         perfMark_("handler", {
           fn: "startFreeGame",
@@ -1294,7 +1300,8 @@ function questJsonResponse_(data) {
 
 // ============================================================
 // 6. SANITIZE GAME QUESTIONS
-// ไม่ส่งเฉลยไปยังผู้เล่นก่อนตอบคำถาม
+// Free Play ส่งเฉลยมากับข้อสอบ
+// ห้อง PRE/POST ยังไม่ส่งเฉลย
 // ============================================================
 
 function questSanitizeGameQuestions_(game) {
@@ -1315,29 +1322,57 @@ function questSanitizeGameQuestions_(game) {
 
   }
 
-  const questions = game.questions.map(q => ({
+  const attempt = game.attempt || {};
 
-    question_id: q.question_id,
+  const freePlay =
 
-    stage_id: q.stage_id,
+    String(attempt.room_id) === "FREE_PLAY" &&
 
-    question_text: q.question_text,
+    String(attempt.session_type) === "FREE" &&
 
-    option_a: q.option_a,
+    String(attempt.session_id || "") === "";
 
-    option_b: q.option_b,
+  const questions = game.questions.map(q => {
 
-    option_c: q.option_c,
+    const row = {
 
-    option_d: q.option_d,
+      question_id: q.question_id,
 
-    score: Number(q.score) || 0,
+      stage_id: q.stage_id,
 
-    image_url: q.image_url || "",
+      question_text: q.question_text,
 
-    sort_order: Number(q.sort_order) || 0
+      option_a: q.option_a,
 
-  }));
+      option_b: q.option_b,
+
+      option_c: q.option_c,
+
+      option_d: q.option_d,
+
+      score: Number(q.score) || 0,
+
+      image_url: q.image_url || "",
+
+      sort_order: Number(q.sort_order) || 0
+
+    };
+
+    if (freePlay) {
+
+      row.correct_answer = String(
+        q.correct_answer || ""
+      ).trim().toUpperCase();
+
+      row.explanation = String(
+        q.explanation || ""
+      );
+
+    }
+
+    return row;
+
+  });
 
   return {
 

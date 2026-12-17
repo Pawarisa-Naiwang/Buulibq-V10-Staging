@@ -567,6 +567,122 @@ function findObjectById_(sheetName, idCol, idVal) {
   return readRowObjectAt_(sheet, headers, rowNumber);
 }
 
+function sheetRowObject_(headers, values) {
+  const obj = {};
+
+  headers.forEach((header, index) => {
+    if (
+      header &&
+      header !== "__proto__" &&
+      header !== "constructor" &&
+      header !== "prototype"
+    ) {
+      obj[header] = databaseReadValue_(values[index]);
+    }
+  });
+
+  return obj;
+}
+
+function sheetRowsByCell_(sheetName, columnName, value) {
+  const needle = String(value);
+
+  if (DB_SHEET_MEMO_.has(sheetName)) {
+    const rows = DB_SHEET_MEMO_.get(sheetName);
+    perfMark_("sheet_read", {
+      sheet: sheetName,
+      source: "memo",
+      rows: rows.length,
+      cells: 0,
+      ms: 0,
+      fn: "sheetRowsByCell_"
+    });
+    return rows.filter(row => String(row[columnName]) === needle);
+  }
+
+  if (!needle) {
+    return getSheetDataAsObjects(sheetName).filter(
+      row => String(row[columnName]) === needle
+    );
+  }
+
+  const sheet = getDatabaseSheet_(sheetName);
+  const headers = getSheetHeaders_(sheet);
+  validateSheetHeaders_(sheetName, headers);
+  const columnIndex = headers.indexOf(columnName);
+
+  if (columnIndex === -1) {
+    throw new Error(
+      "ไม่พบคอลัมน์ " + columnName + " ในตาราง " + sheetName
+    );
+  }
+
+  const lastRow = sheet.getLastRow();
+
+  if (lastRow <= 1) {
+    perfMark_("sheet_read", {
+      sheet: sheetName,
+      source: "textfinder",
+      rows: 0,
+      cells: 0,
+      ms: 0,
+      fn: "sheetRowsByCell_"
+    });
+    return [];
+  }
+
+  const height = lastRow - 1;
+  const found = perfTimedCall_("sheet_read", {
+    sheet: sheetName,
+    source: "textfinder",
+    rows: height,
+    cells: height,
+    fn: "sheetRowsByCell_"
+  }, () => sheet
+    .getRange(2, columnIndex + 1, height, 1)
+    .createTextFinder(needle)
+    .matchEntireCell(true)
+    .matchCase(true)
+    .findAll());
+
+  if (!found.length) {
+    return [];
+  }
+
+  const rowNumbers = found
+    .map(range => range.getRow())
+    .sort((a, b) => a - b);
+  const span = rowNumbers[rowNumbers.length - 1] - rowNumbers[0] + 1;
+
+  if (span > 800 && rowNumbers.length * 8 < span) {
+    return rowNumbers.map(rowNumber =>
+      readRowObjectAt_(sheet, headers, rowNumber)
+    );
+  }
+
+  const values = perfTimedCall_("sheet_read", {
+    sheet: sheetName,
+    source: "sheet",
+    rows: span,
+    cells: span * headers.length,
+    fn: "sheetRowsByCell_"
+  }, () => sheet.getRange(
+    rowNumbers[0],
+    1,
+    span,
+    headers.length
+  ).getValues());
+
+  const wanted = new Set(rowNumbers);
+
+  return values.reduce((rows, row, index) => {
+    if (wanted.has(rowNumbers[0] + index)) {
+      rows.push(sheetRowObject_(headers, row));
+    }
+    return rows;
+  }, []);
+}
+
 function getColumnsAsObjects_(sheetName, columnNames) {
   if (DB_SHEET_MEMO_.has(sheetName)) {
     const rows = DB_SHEET_MEMO_.get(sheetName);

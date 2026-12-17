@@ -1009,6 +1009,10 @@ async function finishFreeSync(status) {
       );
     }
 
+    if (typeof flushQuizSaves === "function") {
+      await flushQuizSaves();
+    }
+
     const result =
       await postGameAPI(
 
@@ -1399,7 +1403,15 @@ async function startStage(
 
         stars: Number(q.score) || 100,
 
-        active: true
+        active: true,
+
+        correct_answer: sessionMeta
+          ? ""
+          : String(q.correct_answer || ""),
+
+        explanation: sessionMeta
+          ? ""
+          : String(q.explanation || "")
       }));
 
     const answeredIds = new Set(
