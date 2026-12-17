@@ -2049,6 +2049,14 @@ function completeGame(payload) {
 
     }
 
+    try {
+      const fresh = CacheService.getScriptCache();
+      fresh.put("LOBBY_GEN", String(Date.now()), 21600);
+      fresh.remove(
+        "PROG_" + attempt.participant_id + "_" + (attempt.room_id || "")
+      );
+    } catch (error) {}
+
     return {
 
       attempt: updatedAttempt,

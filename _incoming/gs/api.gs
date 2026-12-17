@@ -1646,6 +1646,22 @@ function verifyGooglePlayer_(token) {
   }
 
 
+  // Local checks plus a short cache keep a full room from
+  // calling Firebase Identity Toolkit on every poll.
+  const claimsNow = playerTokenClaims_(tokenParts[1]);
+  assertPlayerTokenClaims_(claimsNow);
+  const tokenHash = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    token
+  ).map(b => (b & 255).toString(16).padStart(2, "0")).join("").slice(0, 32);
+  const cachedIdentity = getCachedData("PLAYER_ID_" + tokenHash);
+  if (
+    cachedIdentity &&
+    cachedIdentity.firebase_uid === String(claimsNow.sub)
+  ) {
+    return cachedIdentity;
+  }
+
   // ----------------------------------------------------------
   // 10.2 Verify token with Firebase
   // ----------------------------------------------------------
@@ -1801,7 +1817,7 @@ if (
   // 10.8 Return verified identity
   // ----------------------------------------------------------
 
-  return {
+  const identity = {
 
     account_id: playerAccountId_(user.localId),
 
@@ -1809,6 +1825,45 @@ if (
 
   };
 
+  const ttl = Math.max(
+    30,
+    Math.min(120, Number(claimsNow.exp) - Math.floor(Date.now() / 1000) - 15)
+  );
+  setCachedData("PLAYER_ID_" + tokenHash, identity, ttl);
+  return identity;
+
+}
+
+function playerTokenClaims_(encoded) {
+  try {
+    const padded = encoded + "=".repeat((4 - encoded.length % 4) % 4);
+    return JSON.parse(
+      Utilities.newBlob(Utilities.base64DecodeWebSafe(padded)).getDataAsString("UTF-8")
+    );
+  } catch (err) {
+    throw new Error("Token ไม่ถูกต้อง");
+  }
+}
+
+function assertPlayerTokenClaims_(claims) {
+  const projectId = String(
+    PropertiesService.getScriptProperties().getProperty("FIREBASE_PROJECT_ID") || ""
+  ).trim();
+  const now = Math.floor(Date.now() / 1000);
+  if (!projectId) throw new Error("ยังไม่ได้ตั้งค่า FIREBASE_PROJECT_ID");
+  if (!claims || !claims.sub) throw new Error("Token ไม่ถูกต้อง");
+  if (
+    claims.aud !== projectId ||
+    claims.iss !== "https://securetoken.google.com/" + projectId
+  ) {
+    throw new Error("บัญชีไม่ตรงกับ Firebase Project ของเกม");
+  }
+  if (!claims.firebase || claims.firebase.sign_in_provider !== "google.com") {
+    throw new Error("กรุณาเข้าสู่ระบบด้วย Google เท่านั้น");
+  }
+  if (!Number.isFinite(Number(claims.exp)) || Number(claims.exp) <= now) {
+    throw new Error("การเข้าสู่ระบบหมดอายุ กรุณาเข้าสู่ระบบใหม่");
+  }
 }
 
 

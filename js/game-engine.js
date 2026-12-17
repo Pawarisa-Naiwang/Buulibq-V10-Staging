@@ -257,9 +257,9 @@ function buildStageLevel(stage, questionsList) {
   });
 
   const goalDesk = {
-    x: cursorX + 260,
+    x: cursorX + 240,
     y: groundY - 115,
-    w: 170,
+    w: 210,
     h: 115,
     owlAngryTimer: 0,
     owlHappy: false
@@ -452,6 +452,21 @@ function updateTouchControlsVisibility() {
 // 5. GAME TOAST
 // ============================================================
 
+function placeGameToast(toast) {
+
+  const bar = document.querySelector(
+    "#hudOverlay .hud-progress-card"
+  );
+
+  const below = bar
+    ? bar.getBoundingClientRect().bottom + 6
+    : 72;
+
+  toast.style.left = "50%";
+  toast.style.transform = "translateX(-50%)";
+  toast.style.top = Math.max(8, Math.round(below)) + "px";
+}
+
 function showGameToast(
   message,
   variant = "info",
@@ -461,13 +476,18 @@ function showGameToast(
   const toast =
     document.getElementById("gameToast");
 
+  if (!toast) return;
+
   toast.textContent = message;
 
   toast.className =
-    "mt-1.5 px-3.5 py-1 rounded-full " +
+    "fixed left-1/2 z-30 -translate-x-1/2 " +
+    "px-3.5 py-1 rounded-full " +
     "text-xs sm:text-sm font-bold shadow-lg " +
-    "border-2 transition-all duration-200 " +
-    "text-center max-w-[92vw] truncate animate-pop ";
+    "border-2 text-center max-w-[92vw] " +
+    "pointer-events-none whitespace-normal ";
+
+  placeGameToast(toast);
 
   if (variant === "checkpoint") {
 
@@ -498,6 +518,16 @@ function showGameToast(
 
   }, duration);
 }
+
+window.addEventListener("resize", () => {
+
+  const toast = document.getElementById("gameToast");
+
+  if (toast && !toast.classList.contains("hidden")) {
+
+    placeGameToast(toast);
+  }
+});
 
 // ============================================================
 // 6. HEARTS HUD
@@ -2704,6 +2734,69 @@ document.getElementById(
   "click",
   togglePauseGame
 );
+
+function syncFullscreenButton() {
+
+  const button = document.getElementById("btnFullscreen");
+
+  if (!button) return;
+
+  const active = Boolean(
+    document.fullscreenElement ||
+    document.webkitFullscreenElement
+  );
+
+  button.textContent = active ? "🗗" : "⛶";
+  button.title = active ? "ออกจากเต็มจอ" : "เต็มจอ";
+  button.setAttribute("aria-pressed", active ? "true" : "false");
+}
+
+function togglePlayFullscreen() {
+
+  const active = document.fullscreenElement || document.webkitFullscreenElement;
+
+  if (active) {
+
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+
+    if (exit) exit.call(document);
+
+    return;
+  }
+
+  const root = document.documentElement;
+  const request = root.requestFullscreen || root.webkitRequestFullscreen;
+
+  if (!request) {
+
+    showGameToast(
+      "อุปกรณ์นี้ไม่รองรับเต็มจอในเบราว์เซอร์ บน iPhone ให้กดแชร์ แล้วเลือก เพิ่มไปยังหน้าจอโฮม",
+      "info",
+      4200
+    );
+
+    return;
+  }
+
+  Promise.resolve(request.call(root)).catch(() => {
+
+    showGameToast(
+      "เปิดเต็มจอไม่ได้ บน iPhone ให้กดแชร์ แล้วเลือก เพิ่มไปยังหน้าจอโฮม",
+      "info",
+      4200
+    );
+  });
+}
+
+document.getElementById("btnFullscreen")?.addEventListener(
+  "click",
+  togglePlayFullscreen
+);
+
+["fullscreenchange", "webkitfullscreenchange"].forEach(eventName => {
+
+  document.addEventListener(eventName, syncFullscreenButton);
+});
 
 document.getElementById(
   "btnResumeGame"

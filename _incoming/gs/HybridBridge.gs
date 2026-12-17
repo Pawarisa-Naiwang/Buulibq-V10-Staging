@@ -76,6 +76,7 @@ function hybridAccessToken_(props) {
 }
 
 function hybridPublishLobbySignal_() {
+  try { CacheService.getScriptCache().put("LOBBY_GEN", String(Date.now()), 21600); } catch (e) {}
   try {
     const props=PropertiesService.getScriptProperties();
 

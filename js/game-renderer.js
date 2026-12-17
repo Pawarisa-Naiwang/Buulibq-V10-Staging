@@ -1841,15 +1841,20 @@ function drawThemeBackground(ctx, w, h, camX, theme, time) {
 
       ctx.fill();
 
-      ctx.fillStyle = "#FFFFFF";
-
-      ctx.font =
-        'bold 12px "Chakra Petch", sans-serif';
-
-      ctx.fillText(
-        "📚 หมวดความรู้ทั่วไป →",
-        ux + 485,
-        195
+      drawFittedText(
+        ctx,
+        "หมวดความรู้ทั่วไป →",
+        ux + 540,
+        191,
+        114,
+        {
+          color: "#FFFFFF",
+          maxSize: 12,
+          clipX: ux + 479,
+          clipY: 179,
+          clipW: 122,
+          clipH: 24
+        }
       );
     }
 
@@ -2380,15 +2385,20 @@ function drawThemeBackground(ctx, w, h, camX, theme, time) {
 
       ctx.fill();
 
-      ctx.fillStyle = "#3B0764";
-
-      ctx.font =
-        'bold 13px "Chakra Petch", sans-serif';
-
-      ctx.fillText(
-        "✨ KNOWLEDGE PORTAL",
-        gx + 390,
-        133
+      drawFittedText(
+        ctx,
+        "KNOWLEDGE PORTAL",
+        gx + 462,
+        128,
+        155,
+        {
+          color: "#3B0764",
+          maxSize: 13,
+          clipX: gx + 381,
+          clipY: 116,
+          clipW: 163,
+          clipH: 24
+        }
       );
 
       // Knowledge Portal Desk
@@ -2550,6 +2560,40 @@ function drawThemeBackground(ctx, w, h, camX, theme, time) {
 /* =========================================================================
    6. GAME WORLD RENDERER
    ========================================================================= */
+
+function drawFittedText(ctx, text, x, y, maxWidth, options) {
+  const opts = options || {};
+  const align = opts.align || "center";
+  const maxSize = opts.maxSize || 14;
+  const minSize = opts.minSize || 8;
+  ctx.save();
+  if (opts.clipW > 0 && opts.clipH > 0) {
+    ctx.beginPath();
+    ctx.rect(opts.clipX, opts.clipY, opts.clipW, opts.clipH);
+    ctx.clip();
+  }
+  ctx.fillStyle = opts.color || "#4C1D95";
+  ctx.textAlign = align;
+  ctx.textBaseline = opts.baseline || "middle";
+  let size = maxSize;
+  const fontFor = function (px) {
+    return 'bold ' + px + 'px "Chakra Petch", Thonburi, sans-serif';
+  };
+  ctx.font = fontFor(size);
+  while (size > minSize && ctx.measureText(text).width > maxWidth) {
+    size -= 0.5;
+    ctx.font = fontFor(size);
+  }
+  const measured = Math.max(ctx.measureText(text).width, 1);
+  if (measured > maxWidth) {
+    ctx.translate(x, y);
+    ctx.scale(maxWidth / measured, 1);
+    ctx.fillText(text, 0, 0);
+  } else {
+    ctx.fillText(text, x, y);
+  }
+  ctx.restore();
+}
 
 function renderGameWorld(time) {
   const w = window.innerWidth;
@@ -3212,31 +3256,40 @@ function renderGameWorld(time) {
 
   // Circulation Desk Sign
 
+  const signX = gd.x + 8;
+  const signY = gd.y + 38;
+  const signW = gd.w - 16;
+  const signH = 40;
+
   ctx.fillStyle = "#FEFCE8";
 
   ctx.beginPath();
 
   ctx.roundRect(
-    gd.x + 14,
-    gd.y + 42,
-    gd.w - 28,
-    34,
+    signX,
+    signY,
+    signW,
+    signH,
     8
   );
 
   ctx.fill();
 
-  ctx.fillStyle = "#4C1D95";
-
-  ctx.font =
-    'bold 14px "Chakra Petch", sans-serif';
-
-  ctx.textAlign = "center";
-
-  ctx.fillText(
-    "📚 เคาน์เตอร์ยืม-คืน",
-    gd.x + gd.w / 2,
-    gd.y + 64
+  drawFittedText(
+    ctx,
+    "เคาน์เตอร์ยืม-คืน",
+    signX + signW / 2,
+    signY + signH / 2 + 1,
+    signW - 12,
+    {
+      color: "#4C1D95",
+      maxSize: 15,
+      minSize: 9,
+      clipX: signX + 4,
+      clipY: signY + 2,
+      clipW: signW - 8,
+      clipH: signH - 4
+    }
   );
 
   // ==========================================================

@@ -12,7 +12,7 @@
 // ============================================================
 
 const ROOM_POLL_INTERVAL = 5000;
-const ROOM_HEARTBEAT_INTERVAL = 15000;
+const ROOM_HEARTBEAT_INTERVAL = 20000;
 
 let startSelectedMode = "FREE";
 
@@ -1804,10 +1804,13 @@ function startLobbyPolling() {
     });
   }).catch(() => {});
 
-  lobbyPollingTimer =
-    setInterval(
+  const scheduleLobbyPoll = () => {
+
+    lobbyPollingTimer = setTimeout(
 
       () => {
+
+        if (generation !== lobbyGeneration) return;
 
         if (Game.state === "MENU") {
 
@@ -1821,11 +1824,21 @@ function startLobbyPolling() {
           refreshLobbyUI();
         }
 
+        if (generation === lobbyGeneration) {
+
+          scheduleLobbyPoll();
+        }
+
       },
 
-      ROOM_POLL_INTERVAL
+      ROOM_POLL_INTERVAL +
+      Math.floor(Math.random() * 2000)
 
     );
+
+  };
+
+  scheduleLobbyPoll();
 
   lobbyHeartbeatTimer =
     setInterval(

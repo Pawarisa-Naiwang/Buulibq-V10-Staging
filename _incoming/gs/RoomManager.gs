@@ -1300,25 +1300,13 @@ function getPlayerStatus(payload) {
 
   }
 
-  const rooms =
-    getSheetDataAsObjects("GameRooms");
+  const view = roomLobbyView_(roomId);
 
-  const room = rooms.find(r =>
-    String(r.room_id) === roomId
-  );
-
-  if (!room) {
+  if (!view) {
     throw new Error("ไม่พบห้องอบรม");
   }
 
-  const participants =
-    getSheetDataAsObjects("Participants")
-
-      .filter(p =>
-        String(p.room_id) === roomId
-      );
-
-  const me = participants.find(p =>
+  const me = view.members.find(p =>
     String(p.participant_id) === participantId
   );
 
@@ -1330,50 +1318,21 @@ function getPlayerStatus(payload) {
 
   }
 
-  const sessions =
-    getSheetDataAsObjects("RoomSessions")
-
-      .filter(s =>
-        String(s.room_id) === roomId
-      );
-
-  const currentSession = sessions.reverse().find(s =>
-
-    ["COUNTDOWN", "ACTIVE", "PAUSED"].includes(
-      String(s.session_status).toUpperCase()
-    )
-
-  ) || null;
-
-  const lobbyList = participants
-
-    .filter(p =>
-      String(p.eligibility_status) === "ELIGIBLE"
-    )
-
-    .map(p => ({
-
-      participant_id: p.participant_id,
-      player_name: p.player_name,
-      connection_status: p.connection_status
-
-    }));
-
   return {
 
     server_time: new Date().toISOString(),
 
-    room_status: room.room_status,
+    room_status: view.room_status,
 
-    pretest_status: room.pretest_status,
+    pretest_status: view.pretest_status,
 
-    posttest_status: room.posttest_status,
+    posttest_status: view.posttest_status,
 
     eligibility_status: me.eligibility_status,
 
-    active_session: currentSession,
+    active_session: view.active_session,
 
-    participants: lobbyList
+    participants: roomApplyPresence_(view.participants)
 
   };
 
@@ -1400,6 +1359,13 @@ function updateHeartbeat(payload) {
     return { ok: false };
   }
 
+  const cache = CacheService.getScriptCache();
+  const nowIso = new Date().toISOString();
+  try { cache.put("PRESENCE_" + participantId, String(Date.now()), 120); } catch (e) {}
+  if (cache.get("HB_SHEET_" + participantId)) {
+    return { ok: true, server_time: nowIso };
+  }
+
   const participant =
     getSheetDataAsObjects("Participants")
 
@@ -1420,8 +1386,6 @@ function updateHeartbeat(payload) {
 
   }
 
-  const nowIso = new Date().toISOString();
-
   updateRowById(
 
     "Participants",
@@ -1436,6 +1400,8 @@ function updateHeartbeat(payload) {
     }
 
   );
+
+  try { cache.put("HB_SHEET_" + participantId, "1", 40); } catch (e) {}
 
   return {
 
@@ -1669,16 +1635,13 @@ function getPlayerProgress(payload) {
     payload.room_id || ""
   ).trim();
 
-  const attempts =
-    getSheetDataAsObjects("GameAttempts")
+  const progressKey = "PROG_" + participantId + "_" + roomId;
+  const cachedProgress = roomCacheGet_(progressKey);
+  if (cachedProgress) return cachedProgress;
 
-      .filter(a =>
-
-        String(a.participant_id) === participantId &&
-
-        String(a.room_id) === roomId
-
-      );
+  const attempts = roomRoomAttempts_(roomId).filter(a =>
+    String(a.participant_id) === participantId
+  );
 
   const preAttempt = roomPickAttempt_(attempts, "PRE");
 
@@ -1688,7 +1651,7 @@ function getPlayerProgress(payload) {
 
   const postPercent = roomAttemptPercent_(postAttempt);
 
-  return {
+  const progress = {
 
     pre_attempt: preAttempt,
 
@@ -1707,6 +1670,9 @@ function getPlayerProgress(payload) {
     post_level: knowledgeLevel_(postPercent)
 
   };
+
+  roomCachePut_(progressKey, progress, 12);
+  return progress;
 
 }
 
@@ -1801,11 +1767,11 @@ function roomAttemptPercent_(attempt) {
 
   if (!sessionId) return null;
 
-  let questions = [];
+  let total = 0;
 
   try {
 
-    questions = gameSnapshotQuestions_(gameSession_(sessionId));
+    total = roomSnapshotSize_(sessionId);
 
   } catch (error) {
 
@@ -1813,15 +1779,145 @@ function roomAttemptPercent_(attempt) {
 
   }
 
-  if (!questions.length) return null;
+  if (!total) return null;
 
-  const correct = getSheetDataAsObjects("Answers").filter(answer =>
-    String(answer.attempt_id) === String(attempt.attempt_id) &&
-    (answer.is_correct === true || String(answer.is_correct).toUpperCase() === "TRUE")
-  ).length;
+  const counts = roomCorrectCounts_();
+  const correct = Number(counts[String(attempt.attempt_id)]) || 0;
 
-  return Math.round(correct / questions.length * 10000) / 100;
+  return Math.round(correct / total * 10000) / 100;
 
+}
+
+function roomCacheGet_(key) {
+  try {
+    const raw = CacheService.getScriptCache().get(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function roomCachePut_(key, value, seconds) {
+  try {
+    const raw = JSON.stringify(value);
+    if (Utilities.newBlob(raw).getBytes().length >= 90000) return;
+    CacheService.getScriptCache().put(key, raw, Math.max(1, Math.min(seconds, 21600)));
+  } catch (error) {}
+}
+
+function roomReadShared_(key, seconds, builder) {
+  const hit = roomCacheGet_(key);
+  if (hit) return hit;
+  const lock = LockService.getScriptLock();
+  let locked = false;
+  try {
+    locked = lock.tryLock(2000);
+    const again = roomCacheGet_(key);
+    if (again) return again;
+    if (!locked) {
+      Utilities.sleep(400);
+      const later = roomCacheGet_(key);
+      if (later) return later;
+    }
+    const value = builder();
+    if (value) roomCachePut_(key, value, seconds);
+    return value;
+  } finally {
+    if (locked) lock.releaseLock();
+  }
+}
+
+function roomLobbyGeneration_() {
+  return CacheService.getScriptCache().get("LOBBY_GEN") || "0";
+}
+
+function roomLobbyView_(roomId) {
+  return roomReadShared_(
+    "LOBBY_VIEW_" + roomId + "_" + roomLobbyGeneration_(),
+    3,
+    () => {
+      const room = getSheetDataAsObjects("GameRooms").find(r =>
+        String(r.room_id) === String(roomId)
+      );
+      if (!room) return null;
+      const members = getSheetDataAsObjects("Participants")
+        .filter(p => String(p.room_id) === String(roomId))
+        .map(p => ({
+          participant_id: p.participant_id,
+          player_name: p.player_name,
+          connection_status: p.connection_status,
+          eligibility_status: p.eligibility_status
+        }));
+      const active = getSheetDataAsObjects("RoomSessions")
+        .filter(s => String(s.room_id) === String(roomId))
+        .reverse()
+        .find(s => ["COUNTDOWN", "ACTIVE", "PAUSED"].includes(
+          String(s.session_status).toUpperCase()
+        )) || null;
+      return {
+        room_status: room.room_status,
+        pretest_status: room.pretest_status,
+        posttest_status: room.posttest_status,
+        active_session: active,
+        members: members,
+        participants: members.filter(p =>
+          String(p.eligibility_status).toUpperCase() === "ELIGIBLE"
+        ).map(p => ({
+          participant_id: p.participant_id,
+          player_name: p.player_name,
+          connection_status: p.connection_status
+        }))
+      };
+    }
+  );
+}
+
+function roomApplyPresence_(players) {
+  const list = (players || []).map(p => Object.assign({}, p));
+  const cache = CacheService.getScriptCache();
+  for (let i = 0; i < list.length; i += 100) {
+    const slice = list.slice(i, i + 100);
+    let found = {};
+    try {
+      found = cache.getAll(slice.map(p => "PRESENCE_" + p.participant_id)) || {};
+    } catch (error) {
+      found = {};
+    }
+    slice.forEach(p => {
+      if (found["PRESENCE_" + p.participant_id]) p.connection_status = "ONLINE";
+    });
+  }
+  return list;
+}
+
+function roomRoomAttempts_(roomId) {
+  return roomReadShared_("ATTEMPTS_" + roomId + "_" + roomLobbyGeneration_(), 8, () =>
+    getSheetDataAsObjects("GameAttempts").filter(a =>
+      String(a.room_id) === String(roomId)
+    )
+  ) || [];
+}
+
+function roomCorrectCounts_() {
+  return roomReadShared_("ANSWER_CORRECT_" + roomLobbyGeneration_(), 8, () => {
+    const counts = {};
+    getSheetDataAsObjects("Answers").forEach(answer => {
+      if (answer.is_correct === true || String(answer.is_correct).toUpperCase() === "TRUE") {
+        const id = String(answer.attempt_id);
+        counts[id] = (counts[id] || 0) + 1;
+      }
+    });
+    return counts;
+  }) || {};
+}
+
+function roomSnapshotSize_(sessionId) {
+  const key = "SNAP_N_" + sessionId;
+  const hit = roomCacheGet_(key);
+  if (typeof hit === "number") return hit;
+  const total = gameSnapshotQuestions_(gameSession_(sessionId)).length;
+  roomCachePut_(key, total, 600);
+  return total;
 }
 
 

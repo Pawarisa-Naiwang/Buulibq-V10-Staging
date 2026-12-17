@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <title>BUU Library Quest — Admin Control Center</title>
     <!-- Tailwind CSS CDN -->
@@ -121,11 +121,6 @@
             </div>
           </div>
 
-          <!-- Compact Top-Center Notification Toast -->
-          <div
-            id="gameToast"
-            class="hidden mt-1.5 px-3.5 py-1 rounded-full text-xs sm:text-sm font-bold shadow-lg border-2 transition-all duration-200 text-center max-w-[92vw] truncate"
-          ></div>
         </div>
 
         <!-- Top-Right: Timer, Star Score & Control Buttons -->
@@ -168,10 +163,23 @@
             >
               🔄
             </button>
+            <button
+              id="btnFullscreen"
+              title="เต็มจอ"
+              aria-pressed="false"
+              class="btn-3d w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-sky-100 hover:bg-sky-200 border border-sky-300 flex items-center justify-center text-sm sm:text-base shadow-sm"
+            >
+              ⛶
+            </button>
           </div>
         </div>
       </div>
     </div>
+
+    <div
+      id="gameToast"
+      class="hidden fixed left-1/2 z-30 -translate-x-1/2 px-3.5 py-1 rounded-full text-xs sm:text-sm font-bold shadow-lg border-2 text-center max-w-[92vw] pointer-events-none"
+    ></div>
 
     <!-- ==================== MOBILE / TOUCH CONTROLS ==================== -->
     <div
