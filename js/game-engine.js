@@ -1150,7 +1150,6 @@ async function startStage(
     const restartAttemptId = String(options?.restartAttemptId || "");
 
     let stage;
-    let remote;
 
     // ========================================================
     // ROOM CODE
