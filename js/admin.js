@@ -15,6 +15,9 @@ let adminSelectedStageId = null;
 let adminDashboardRequestId = 0;
 let adminLoginBusy = false;
 let adminSessionTimer = null;
+let activityRosterTimer = null;
+let activityRosterUnsub = null;
+let activityRosterBusy = false;
 
 const backendAdminModules = new Map();
 
@@ -618,7 +621,22 @@ function stopAdminSessionMonitor() {
   }
 }
 
+function stopActivityRosterWatch() {
+  if (activityRosterTimer) {
+    clearTimeout(activityRosterTimer);
+    activityRosterTimer = null;
+  }
+
+  if (typeof activityRosterUnsub === "function") {
+    activityRosterUnsub();
+    activityRosterUnsub = null;
+  }
+
+  activityRosterBusy = false;
+}
+
 function closeBackendAdminDashboard() {
+  stopActivityRosterWatch();
   adminDashboardRequestId++;
 
   adminSetHidden("adminDashboardModal", true);
@@ -733,6 +751,8 @@ function registerBackendAdminModule(tab, renderer) {
 }
 
 async function renderAdminTabContent() {
+  stopActivityRosterWatch();
+
   const container = adminElement("adminTabContent");
 
   if (!container) return;
@@ -1464,6 +1484,94 @@ async function renderBackendRoomManagement(
 // 8. ACTIVITY CONTROL
 // ============================================================
 
+function paintActivityRoster(countNotice, tableHost, startButtons, participants) {
+  const eligible = participants.filter(
+    p => adminStatus(p.eligibility_status) === "ELIGIBLE"
+  );
+
+  const online = eligible.filter(
+    p => adminStatus(p.connection_status) === "ONLINE"
+  );
+
+  countNotice.textContent =
+    "ผู้มีสิทธิ์ " + eligible.length +
+    " คน | ออนไลน์ " + online.length +
+    " คน | อัปเดตอัตโนมัติ";
+
+  startButtons.forEach(button => {
+    button.disabled =
+      button.dataset.blocked === "1" ||
+      eligible.length === 0;
+  });
+
+  tableHost.replaceChildren(
+    adminTable(
+      ["ชื่อผู้เล่น", "การเชื่อมต่อ", "สิทธิ์"],
+      participants.map(p => [
+        p.player_name,
+        p.connection_status,
+        p.eligibility_status
+      ])
+    )
+  );
+}
+
+function watchActivityRoster(container, requestId, roomId, apply) {
+  stopActivityRosterWatch();
+
+  async function pullRoster() {
+    if (
+      !adminIsCurrent(container, requestId) ||
+      activityRosterBusy ||
+      AdminState.busy
+    ) {
+      return;
+    }
+
+    activityRosterBusy = true;
+
+    try {
+      const participants = await adminLoadParticipants(roomId);
+
+      if (adminIsCurrent(container, requestId)) {
+        apply(participants);
+      }
+    } catch (error) {
+      console.warn(
+        "[ADMIN] roster refresh failed:",
+        error?.message
+      );
+    } finally {
+      activityRosterBusy = false;
+    }
+  }
+
+  function loop() {
+    activityRosterTimer = setTimeout(async () => {
+      await pullRoster();
+
+      if (adminIsCurrent(container, requestId)) {
+        loop();
+      }
+    }, 1500);
+  }
+
+  loop();
+
+  const script = document.querySelector('script[src*="admin.js"]');
+  const base = script
+    ? script.src.replace(/admin\.js(?:\?.*)?$/, "")
+    : "js/";
+
+  import(base + "hybrid-realtime.js").then(module => {
+    if (!adminIsCurrent(container, requestId)) return;
+
+    activityRosterUnsub = module.subscribeLobbySignal(() => {
+      pullRoster();
+    });
+  }).catch(() => {});
+}
+
 async function renderBackendActivityControl(
   container,
   requestId
@@ -1499,10 +1607,6 @@ async function renderBackendActivityControl(
 
   const eligible = participants.filter(
     p => adminStatus(p.eligibility_status) === "ELIGIBLE"
-  );
-
-  const online = eligible.filter(
-    p => adminStatus(p.connection_status) === "ONLINE"
   );
 
   const toolbar = adminActions();
@@ -1551,17 +1655,19 @@ async function renderBackendActivityControl(
       )
     );
 
-    start.disabled =
+    const blocked =
       activeSessions.length > 0 ||
       !["OPEN", "IN_PROGRESS"].includes(
         adminStatus(currentRoom.room_status)
       ) ||
-      eligible.length === 0 ||
       (
         type === "POST" &&
         adminStatus(currentRoom.pretest_status) !== "COMPLETED"
       ) ||
       adminStatus(status) === "COMPLETED";
+
+    start.dataset.blocked = blocked ? "1" : "0";
+    start.disabled = blocked || eligible.length === 0;
 
     card.append(
       adminHeading(type + "-TEST"),
@@ -1638,24 +1744,37 @@ async function renderBackendActivityControl(
     sessionList.appendChild(card);
   });
 
+  const countNotice = createAdminNotice("");
+  const tableHost = document.createElement("div");
+  const startButtons = [...sessionGrid.querySelectorAll("button")];
+
+  paintActivityRoster(
+    countNotice,
+    tableHost,
+    startButtons,
+    participants
+  );
+
   container.replaceChildren(
     adminHeading("Activity Control"),
     adminRoomSelector(rooms),
     toolbar,
-    createAdminNotice(
-      "ผู้มีสิทธิ์ " + eligible.length +
-      " คน | ออนไลน์ " + online.length + " คน"
-    ),
+    countNotice,
     sessionGrid,
     sessionList,
     adminHeading("ผู้เข้าร่วมกิจกรรม"),
-    adminTable(
-      ["ชื่อผู้เล่น", "การเชื่อมต่อ", "สิทธิ์"],
-      participants.map(p => [
-        p.player_name,
-        p.connection_status,
-        p.eligibility_status
-      ])
+    tableHost
+  );
+
+  watchActivityRoster(
+    container,
+    requestId,
+    room.room_id,
+    nextParticipants => paintActivityRoster(
+      countNotice,
+      tableHost,
+      startButtons,
+      nextParticipants
     )
   );
 }

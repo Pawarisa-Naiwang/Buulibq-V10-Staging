@@ -480,6 +480,9 @@ function questPlayerActions_() {
 // 4. POST API
 // ============================================================
 function doPost(e) {
+  perfRequestStart_();
+  let perfOk = false;
+
   try {
     // --------------------------------------------------------
     // 4.1 Validate request
@@ -499,6 +502,7 @@ function doPost(e) {
     }
 
     const action = String(request.action || "").trim();
+    perfArm_(action);
 
     const payload =
       request.payload &&
@@ -734,6 +738,8 @@ function doPost(e) {
 
       case "startFreeGame": {
 
+        const perfHandlerStarted = Date.now();
+
         const stageId = String(
           p.stage_id || ""
         ).trim();
@@ -741,28 +747,6 @@ function doPost(e) {
         if (!stageId) {
 
           throw new Error("กรุณาเลือกด่าน");
-
-        }
-
-        const stageExists = getSheetDataAsObjects(
-
-          "Stages",
-
-          true
-
-        ).some(s =>
-
-          String(s.stage_id) === stageId &&
-
-          String(s.status).toUpperCase() === "ACTIVE"
-
-        );
-
-        if (!stageExists) {
-
-          throw new Error(
-            "ไม่พบด่านหรือด่านถูกปิดใช้งาน"
-          );
 
         }
 
@@ -846,37 +830,18 @@ function doPost(e) {
 
         };
 
+        perfMark_("handler", {
+          fn: "startFreeGame",
+          ms: Date.now() - perfHandlerStarted
+        });
+
         break;
       }
 
 
       case "submitFreeAnswer": {
 
-        const attempt = gameAttemptOwner_({
-
-          ...safePayload,
-
-          room_id: "FREE_PLAY",
-
-          participant_id: identity.account_id
-
-        });
-
-        if (
-
-          String(attempt.room_id) !== "FREE_PLAY" ||
-
-          String(attempt.session_type) !== "FREE" ||
-
-          String(attempt.session_id || "") !== ""
-
-        ) {
-
-          throw new Error(
-            "ไม่ใช่รอบการเล่น Free Play"
-          );
-
-        }
+        const perfHandlerStarted = Date.now();
 
         data = submitAnswer({
           require_free_mode: true,
@@ -885,12 +850,15 @@ function doPost(e) {
 
           account_id: identity.account_id,
 
-          participant_id: attempt.participant_id,
-
-          attempt_id: attempt.attempt_id,
+          participant_id: identity.account_id,
 
           room_id: "FREE_PLAY"
 
+        });
+
+        perfMark_("handler", {
+          fn: "submitFreeAnswer",
+          ms: Date.now() - perfHandlerStarted
         });
 
         break;
@@ -1088,13 +1056,18 @@ function doPost(e) {
       // PRE-TEST / POST-TEST
       // ======================================================
 
-      case "getSessionStatus":
-
-        requireRoomOwner_(safePayload);
+      case "getSessionStatus": {
+        const perfHandlerStarted = Date.now();
 
         data = getSessionStatus(safePayload);
 
+        perfMark_("handler", {
+          fn: "getSessionStatus",
+          ms: Date.now() - perfHandlerStarted
+        });
+
         break;
+      }
 
 
       case "getActiveSession":
@@ -1107,6 +1080,7 @@ function doPost(e) {
 
 
       case "getStageData": {
+        const perfHandlerStarted = Date.now();
 
         const stageId = String(
           p.stage_id || ""
@@ -1118,32 +1092,15 @@ function doPost(e) {
 
         }
 
-        const stage = getSheetDataAsObjects(
-
-          "Stages",
-
-          true
-
-        ).find(s =>
-
-          String(s.stage_id) === stageId &&
-
-          String(s.status).toUpperCase() === "ACTIVE"
-
-        );
-
-        if (!stage) {
-
-          throw new Error(
-            "ไม่พบด่านหรือด่านถูกปิดใช้งาน"
-          );
-
-        }
-
         data = getStageData({
 
           stage_id: stageId
 
+        });
+
+        perfMark_("handler", {
+          fn: "getStageData",
+          ms: Date.now() - perfHandlerStarted
         });
 
         break;
@@ -1169,50 +1126,31 @@ function doPost(e) {
 
       case "submitAnswer": {
 
-        const attempt = gameAttemptOwner_(
-          safePayload
-        );
+        const perfHandlerStarted = Date.now();
 
         data = submitAnswer({
 
           ...safePayload,
 
-          account_id: identity.account_id,
+          account_id: identity.account_id
 
-          attempt_id: attempt.attempt_id,
+        });
 
-          participant_id: attempt.participant_id,
-
-          room_id: attempt.room_id
-
+        perfMark_("handler", {
+          fn: "submitAnswer",
+          ms: Date.now() - perfHandlerStarted
         });
 
         break;
       }
 
 
-      case "saveCheckpoint": {
-
-        const attempt = gameAttemptOwner_(
-          safePayload
-        );
-
-        data = saveCheckpoint({
-
-          ...safePayload,
-
-          account_id: identity.account_id,
-
-          attempt_id: attempt.attempt_id,
-
-          participant_id: attempt.participant_id,
-
-          room_id: attempt.room_id
-
-        });
-
+      case "saveCheckpoint":
+        data = {
+          stored: "client",
+          attempt_id: String(safePayload.attempt_id || "")
+        };
         break;
-      }
 
 
       case "completeGame":
@@ -1303,6 +1241,8 @@ function doPost(e) {
     // 4.10 Success response
     // --------------------------------------------------------
 
+    perfOk = true;
+
     return questJsonResponse_({
 
       success: true,
@@ -1327,6 +1267,10 @@ function doPost(e) {
       message: String(err.message || err)
 
     });
+
+  } finally {
+
+    perfRequestFinish_(perfOk);
 
   }
 
@@ -1615,6 +1559,10 @@ function playerAccountId_(uid) {
 // ============================================================
 
 function verifyGooglePlayer_(token) {
+  const perfStarted = Date.now();
+  let perfSource = "local";
+
+  try {
 
 
   // ----------------------------------------------------------
@@ -1659,6 +1607,7 @@ function verifyGooglePlayer_(token) {
     cachedIdentity &&
     cachedIdentity.firebase_uid === String(claimsNow.sub)
   ) {
+    perfSource = "script_cache";
     return cachedIdentity;
   }
 
@@ -1666,11 +1615,15 @@ function verifyGooglePlayer_(token) {
   // 10.2 Verify token with Firebase
   // ----------------------------------------------------------
 
-  const result = firebaseAccountRequest_("lookup", {
+  perfSource = "firebase";
+  const result = perfTimedCall_("firebase_http", {
+    source: "firebase",
+    fn: "firebaseAccountRequest_"
+  }, () => firebaseAccountRequest_("lookup", {
 
     idToken: token
 
-  });
+  }));
 
   const user = result.users && result.users[0];
 
@@ -1831,6 +1784,14 @@ if (
   );
   setCachedData("PLAYER_ID_" + tokenHash, identity, ttl);
   return identity;
+
+  } finally {
+    perfMark_("firebase_verify", {
+      source: perfSource,
+      ms: Date.now() - perfStarted,
+      fn: "verifyGooglePlayer_"
+    });
+  }
 
 }
 

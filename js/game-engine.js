@@ -467,6 +467,125 @@ function placeGameToast(toast) {
   toast.style.top = Math.max(8, Math.round(below)) + "px";
 }
 
+const CHECKPOINT_STORAGE_KEY = "buu-checkpoint";
+
+function clearPlayCheckpoint() {
+  try {
+    sessionStorage.removeItem(CHECKPOINT_STORAGE_KEY);
+  } catch (_) {}
+}
+
+function readPlayCheckpoint() {
+  try {
+    const record = JSON.parse(
+      sessionStorage.getItem(CHECKPOINT_STORAGE_KEY) || "null"
+    );
+    return record && typeof record === "object" ? record : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function checkpointPlayScope(attempt) {
+  return {
+    uid: String(Game.remoteOwnerUid || ""),
+    room_id: Game.playMode === "ROOM"
+      ? String(Game.roomId || "")
+      : "FREE_PLAY",
+    session_id: String(Game.sessionId || ""),
+    attempt_id: String(
+      attempt?.attempt_id || Game.remoteAttemptId || ""
+    ),
+    stage_id: String(Game.stage?.id || ""),
+    activity_type: String(Game.activityType || "FREE")
+  };
+}
+
+function checkpointScopeMatches(record, attempt) {
+  const scope = checkpointPlayScope(attempt);
+  return Boolean(
+    record &&
+    scope.uid &&
+    scope.attempt_id &&
+    scope.stage_id &&
+    record.uid === scope.uid &&
+    record.room_id === scope.room_id &&
+    record.session_id === scope.session_id &&
+    record.attempt_id === scope.attempt_id &&
+    record.stage_id === scope.stage_id &&
+    record.activity_type === scope.activity_type
+  );
+}
+
+function savePlayCheckpoint(index) {
+  const books = Game.level?.questionBooks || [];
+  const record = {
+    ...checkpointPlayScope(),
+    index: index,
+    question_ids: books.map(book => String(book.id))
+  };
+
+  if (!record.uid || !record.attempt_id || !record.stage_id) return;
+
+  try {
+    sessionStorage.setItem(
+      CHECKPOINT_STORAGE_KEY,
+      JSON.stringify(record)
+    );
+  } catch (_) {}
+}
+
+function restorePlayCheckpoint(attempt) {
+  const record = readPlayCheckpoint();
+  const status = String(attempt?.attempt_status || "").toUpperCase();
+
+  if (!record) return;
+
+  if (status !== "IN_PROGRESS" || !checkpointScopeMatches(record, attempt)) {
+    clearPlayCheckpoint();
+    return;
+  }
+
+  const ids = (Game.level?.questionBooks || []).map(
+    book => String(book.id)
+  );
+  const storedIds = Array.isArray(record.question_ids)
+    ? record.question_ids.map(id => String(id))
+    : [];
+  const index = Number(record.index);
+  const checkpoints = Game.level?.checkpoints || [];
+
+  if (
+    storedIds.length !== ids.length ||
+    storedIds.some((id, itemIndex) => id !== ids[itemIndex]) ||
+    !Number.isInteger(index) ||
+    index < 0 ||
+    index >= checkpoints.length
+  ) {
+    clearPlayCheckpoint();
+    return;
+  }
+
+  const checkpoint = checkpoints[index];
+  checkpoints.forEach((item, itemIndex) => {
+    if (itemIndex <= index) item.activated = true;
+  });
+
+  Game.player.x = checkpoint.spawnX;
+  Game.player.y = checkpoint.spawnY;
+  Game.player.spawnX = checkpoint.spawnX;
+  Game.player.spawnY = checkpoint.spawnY;
+
+  const viewW = window.innerWidth || 800;
+  Game.camera.x = Math.max(
+    0,
+    Math.min(
+      Game.level.worldWidth - viewW,
+      checkpoint.spawnX - viewW * 0.34
+    )
+  );
+}
+
 function showGameToast(
   message,
   variant = "info",
@@ -916,6 +1035,7 @@ async function finishFreeSync(status) {
     Game.remoteResult = result;
 
     Game.remoteFinalized = true;
+    clearPlayCheckpoint();
 
     showGameToast(
       "บันทึกผลลงฐานข้อมูลแล้ว",
@@ -1029,47 +1149,24 @@ async function startStage(
 
     const restartAttemptId = String(options?.restartAttemptId || "");
 
-    const freeStartRequest = sessionMeta
-      ? null
-      : postGameAPI(
-          "startFreeGame",
-          restartAttemptId
-            ? { stage_id: backendStage, restart_attempt_id: restartAttemptId }
-            : { stage_id: backendStage }
-        );
-
-    freeStartRequest?.catch(() => {});
-
-    // โหลดข้อมูลด่านจาก Apps Script
-
-    const stage =
-      await postGameAPI(
-
-        "getStageData",
-
-        {
-          stage_id: backendStage
-        }
-      );
-
-    if (
-
-      !stage ||
-
-      String(stage.stage_id) !== backendStage
-
-    ) {
-
-      throw new Error(
-        "ข้อมูลด่านไม่ถูกต้อง"
-      );
-    }
+    let stage;
+    let remote;
 
     // ========================================================
     // ROOM CODE
     // ========================================================
 
     if (sessionMeta) {
+
+      stage =
+        await postGameAPI(
+
+          "getStageData",
+
+          {
+            stage_id: backendStage
+          }
+        );
 
       if (
         window.questRemoteRoomReady !== true
@@ -1096,6 +1193,19 @@ async function startStage(
 
         throw new Error(
           "ข้อมูล Session ไม่ครบ"
+        );
+      }
+
+      if (
+
+        !stage ||
+
+        String(stage.stage_id) !== backendStage
+
+      ) {
+
+        throw new Error(
+          "ข้อมูลด่านไม่ถูกต้อง"
         );
       }
 
@@ -1127,10 +1237,22 @@ async function startStage(
 
       // ======================================================
       // FREE PLAY
+      // startFreeGame already returns the stage, so this path
+      // does not make a second getStageData request.
       // ======================================================
 
       remote =
-        await freeStartRequest;
+        await postGameAPI(
+          "startFreeGame",
+          restartAttemptId
+            ? {
+                stage_id: backendStage,
+                restart_attempt_id: restartAttemptId
+              }
+            : {
+                stage_id: backendStage
+              }
+        );
 
       if (
         restartAttemptId &&
@@ -1145,6 +1267,21 @@ async function startStage(
           stage_id: backendStage
         });
       }
+
+      stage = remote?.stage;
+    }
+
+    if (
+
+      !stage ||
+
+      String(stage.stage_id) !== backendStage
+
+    ) {
+
+      throw new Error(
+        "ข้อมูลด่านไม่ถูกต้อง"
+      );
     }
 
     // ========================================================
@@ -1462,7 +1599,9 @@ async function startStage(
     Game.level.groundY -
     Game.player.h;
 
-  Game.camera.x = 0;
+  restorePlayCheckpoint(remote.attempt);
+
+  Game.camera.x = Game.player.x === 90 ? 0 : Game.camera.x;
 
   Game.camera.y = 0;
 
@@ -2196,6 +2335,8 @@ function updateGame(dt) {
 
       p.spawnY = cp.spawnY;
 
+      savePlayCheckpoint(lvl.checkpoints.indexOf(cp));
+
       sound.checkpoint();
 
       showGameToast(
@@ -2204,36 +2345,6 @@ function updateGame(dt) {
 
         "checkpoint"
       );
-
-      if (Game.remoteAttemptId) {
-
-        void postGameAPI(
-
-          "saveCheckpoint",
-
-          {
-
-            ...remoteGamePayload(),
-
-            checkpoint_position: {
-
-              index:
-                lvl.checkpoints.indexOf(cp),
-
-              x: cp.spawnX,
-
-              y: cp.spawnY
-            }
-          }
-
-        ).catch(err => {
-
-          console.warn(
-            "Checkpoint sync failed",
-            err
-          );
-        });
-      }
 
       spawnFireworks(
         cp.x + 18,
@@ -2850,6 +2961,7 @@ async function restartCurrentStage() {
       }
     : null;
 
+  clearPlayCheckpoint();
   closePlayOverlays();
   Game.state = "LOADING";
   Game.keys.left = false;
@@ -2924,6 +3036,7 @@ async function returnToHomeMenu() {
     }
   }
 
+  clearPlayCheckpoint();
   if (typeof rememberPlace === "function") rememberPlace({ kind: "menu" });
 
   engineGeneration++;

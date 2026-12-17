@@ -352,6 +352,7 @@ window.logoutPlayer = async function () {
   try {
     if (uid) sessionStorage.removeItem("buu-nickname:" + uid);
     sessionStorage.removeItem("buu-place");
+    sessionStorage.removeItem("buu-checkpoint");
   } catch (_) {}
 };
 

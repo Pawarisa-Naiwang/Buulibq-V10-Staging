@@ -13,6 +13,99 @@ const CACHE_TTL_SECONDS = 300;
 let DB_LOCK_DEPTH_ = 0;
 let DB_SPREADSHEET_HANDLE_ = null;
 let DB_LOBBY_READ_CACHE_ = null;
+let DB_SHEET_MEMO_ = new Map();
+let DB_MUTATED_ = false;
+
+// Timing only. Spans never include tokens, names, or answers.
+const PERF_WATCH_ = new Set([
+  "submitFreeAnswer",
+  "submitAnswer",
+  "getStageData",
+  "startFreeGame",
+  "getSessionStatus"
+]);
+
+let PERF_T0_ = 0;
+let PERF_ACTION_ = "";
+let PERF_SPANS_ = null;
+
+function perfRequestStart_() {
+  PERF_T0_ = Date.now();
+  PERF_ACTION_ = "";
+  PERF_SPANS_ = null;
+}
+
+function perfArm_(action) {
+  action = String(action || "");
+
+  if (!PERF_WATCH_.has(action)) {
+    PERF_ACTION_ = "";
+    PERF_SPANS_ = null;
+    return;
+  }
+
+  PERF_ACTION_ = action;
+  PERF_SPANS_ = [];
+}
+
+function perfMark_(op, detail) {
+  if (!PERF_ACTION_ || !PERF_SPANS_) {
+    return;
+  }
+
+  const row = { op: String(op || "") };
+  const allowed = [
+    "sheet",
+    "source",
+    "rows",
+    "cells",
+    "ms",
+    "fn",
+    "nested",
+    "acquired",
+    "phase"
+  ];
+
+  if (detail && typeof detail === "object") {
+    allowed.forEach(key => {
+      if (detail[key] !== undefined) {
+        row[key] = detail[key];
+      }
+    });
+  }
+
+  PERF_SPANS_.push(row);
+}
+
+function perfTimedCall_(op, detail, fn) {
+  const started = Date.now();
+
+  try {
+    return fn();
+  } finally {
+    perfMark_(op, Object.assign({}, detail, {
+      ms: Date.now() - started
+    }));
+  }
+}
+
+function perfRequestFinish_(ok) {
+  if (!PERF_ACTION_) {
+    PERF_SPANS_ = null;
+    return;
+  }
+
+  console.log(JSON.stringify({
+    perf: "api",
+    action: PERF_ACTION_,
+    ok: ok === true,
+    total_ms: Date.now() - PERF_T0_,
+    spans: PERF_SPANS_
+  }));
+
+  PERF_ACTION_ = "";
+  PERF_SPANS_ = null;
+}
 
 
 // ============================================================
@@ -202,25 +295,30 @@ const DB_SCHEMA = {
 // 2. SECURITY SENSITIVE TABLES
 // ============================================================
 
-// ตารางที่ต้องอ่านข้อมูลล่าสุดเสมอ
-// ไม่ใช้ Cache สำหรับการตรวจสอบสิทธิ์และสถานะเกม
+// คะแนนและคำตอบต้องอ่านจากชีตทุกคำขอใหม่
+// ตารางอื่นใช้แคชตาม DB_SHARED_CACHE_SECONDS_
+// และทุกตารางจำผลอ่านไว้ในคำขอเดียวกัน
 
 const DB_NO_CACHE_TABLES_ = new Set([
-  "Admins",
-  "PlayerAccounts",
-  "Participants",
-  "GameRooms",
-  "RoomSessions",
   "GameAttempts",
-  "Answers",
-  "PlayerCheckpoints",
-  "SessionParticipants",
-  "QuestionSnapshots",
-  "Stages",
-  "Questions",
-  "SystemSettings",
-  "Leaderboards"
+  "Answers"
 ]);
+
+const DB_SHARED_CACHE_SECONDS_ = {
+  Stages: 300,
+  Questions: 300,
+  SystemSettings: 300,
+  Admins: 120,
+  QuestionSnapshots: 300,
+  PlayerAccounts: 30,
+  GameRooms: 8,
+  Participants: 8,
+  RoomSessions: 8,
+  SessionParticipants: 8,
+  Leaderboards: 20,
+  Reviews: 30,
+  PlayerCheckpoints: 30
+};
 
 
 // ============================================================
@@ -262,6 +360,12 @@ function withScriptLock(callback, timeoutMs = 15000) {
   if (DB_LOCK_DEPTH_ > 0) {
 
     DB_LOCK_DEPTH_++;
+    perfMark_("lock_wait", {
+      ms: 0,
+      nested: true,
+      acquired: true,
+      fn: "withScriptLock"
+    });
 
     try {
       return callback();
@@ -276,6 +380,12 @@ function withScriptLock(callback, timeoutMs = 15000) {
   const waitStart = Date.now();
   const acquired = lock.tryLock(timeoutMs);
   const waited = Date.now() - waitStart;
+  perfMark_("lock_wait", {
+    ms: waited,
+    nested: false,
+    acquired: acquired === true,
+    fn: "withScriptLock"
+  });
   if (waited > 500) console.info("DB lock wait ms: " + waited);
 
   if (!acquired) {
@@ -285,6 +395,8 @@ function withScriptLock(callback, timeoutMs = 15000) {
   }
 
   DB_LOCK_DEPTH_ = 1;
+  DB_SHEET_MEMO_ = new Map();
+  DB_MUTATED_ = false;
 
   try {
 
@@ -293,8 +405,13 @@ function withScriptLock(callback, timeoutMs = 15000) {
   } finally {
 
     try {
-      SpreadsheetApp.flush();
+      if (DB_MUTATED_) {
+        perfTimedCall_("spreadsheet_flush", {
+          fn: "withScriptLock"
+        }, () => SpreadsheetApp.flush());
+      }
     } finally {
+      DB_MUTATED_ = false;
       DB_LOCK_DEPTH_ = 0;
       lock.releaseLock();
     }
@@ -361,6 +478,175 @@ function getDatabaseSheet_(sheetName) {
 // 7. READ ACTUAL SHEET HEADERS
 // ============================================================
 
+function findRowNumberByCell_(sheet, columnNumber, value, height) {
+  if (height <= 0) {
+    return 0;
+  }
+
+  const found = perfTimedCall_("sheet_read", {
+    sheet: sheet.getName(),
+    source: "textfinder",
+    rows: height,
+    cells: 1,
+    fn: "findRowNumberByCell_"
+  }, () => sheet
+    .getRange(2, columnNumber, height, 1)
+    .createTextFinder(String(value))
+    .matchEntireCell(true)
+    .findNext());
+
+  return found ? found.getRow() : 0;
+}
+
+function readRowObjectAt_(sheet, headers, rowNumber) {
+  const values = perfTimedCall_("sheet_read", {
+    sheet: sheet.getName(),
+    source: "sheet",
+    rows: 1,
+    cells: headers.length,
+    fn: "readRowObjectAt_"
+  }, () => sheet.getRange(rowNumber, 1, 1, headers.length).getValues())[0];
+
+  const obj = {};
+
+  headers.forEach((header, index) => {
+    if (
+      header &&
+      header !== "__proto__" &&
+      header !== "constructor" &&
+      header !== "prototype"
+    ) {
+      obj[header] = databaseReadValue_(values[index]);
+    }
+  });
+
+  return obj;
+}
+
+function findObjectById_(sheetName, idCol, idVal) {
+  if (DB_SHEET_MEMO_.has(sheetName)) {
+    const rows = DB_SHEET_MEMO_.get(sheetName);
+    perfMark_("sheet_read", {
+      sheet: sheetName,
+      source: "memo",
+      rows: rows.length,
+      cells: 0,
+      ms: 0,
+      fn: "findObjectById_"
+    });
+    return rows.find(row => String(row[idCol]) === String(idVal)) || null;
+  }
+
+  const sheet = getDatabaseSheet_(sheetName);
+  const headers = getSheetHeaders_(sheet);
+  const idIndex = headers.indexOf(idCol);
+
+  if (idIndex === -1) {
+    throw new Error(
+      "ไม่พบคอลัมน์ " + idCol + " ในตาราง " + sheetName
+    );
+  }
+
+  const lastRow = sheet.getLastRow();
+
+  if (lastRow <= 1) {
+    return null;
+  }
+
+  const rowNumber = findRowNumberByCell_(
+    sheet,
+    idIndex + 1,
+    idVal,
+    lastRow - 1
+  );
+
+  if (!rowNumber) {
+    return null;
+  }
+
+  return readRowObjectAt_(sheet, headers, rowNumber);
+}
+
+function getColumnsAsObjects_(sheetName, columnNames) {
+  if (DB_SHEET_MEMO_.has(sheetName)) {
+    const rows = DB_SHEET_MEMO_.get(sheetName);
+    perfMark_("sheet_read", {
+      sheet: sheetName,
+      source: "memo",
+      rows: rows.length,
+      cells: 0,
+      ms: 0,
+      fn: "getColumnsAsObjects_"
+    });
+    return rows.slice();
+  }
+
+  const sheet = getDatabaseSheet_(sheetName);
+  const headers = getSheetHeaders_(sheet);
+  const indexes = columnNames.map(name => {
+    const index = headers.indexOf(name);
+
+    if (index === -1) {
+      throw new Error(
+        "ไม่พบคอลัมน์ " + name + " ในตาราง " + sheetName
+      );
+    }
+
+    return index;
+  });
+
+  const lastRow = sheet.getLastRow();
+
+  if (lastRow <= 1) {
+    perfMark_("sheet_read", {
+      sheet: sheetName,
+      source: "sheet",
+      rows: 0,
+      cells: 0,
+      ms: 0,
+      fn: "getColumnsAsObjects_"
+    });
+    return [];
+  }
+
+  const start = Math.min.apply(null, indexes);
+  const end = Math.max.apply(null, indexes);
+  const width = end - start + 1;
+  const height = lastRow - 1;
+  const values = perfTimedCall_("sheet_read", {
+    sheet: sheetName,
+    source: "sheet",
+    rows: height,
+    cells: height * width,
+    fn: "getColumnsAsObjects_"
+  }, () => sheet.getRange(2, start + 1, height, width).getValues());
+
+  const rows = [];
+
+  for (let r = 0; r < values.length; r++) {
+    const obj = {};
+    let blank = true;
+
+    for (let c = 0; c < columnNames.length; c++) {
+      const value = databaseReadValue_(
+        values[r][indexes[c] - start]
+      );
+
+      if (value !== "" && value !== null && value !== undefined) {
+        blank = false;
+      }
+
+      obj[columnNames[c]] = value;
+    }
+
+    if (!blank) {
+      rows.push(obj);
+    }
+  }
+
+  return rows;
+}
+
 function getSheetHeaders_(sheet) {
 
   const lastCol = sheet.getLastColumn();
@@ -369,9 +655,13 @@ function getSheetHeaders_(sheet) {
     return [];
   }
 
-  return sheet
-    .getRange(1, 1, 1, lastCol)
-    .getValues()[0]
+  return perfTimedCall_("sheet_read", {
+    sheet: sheet.getName(),
+    source: "sheet",
+    rows: 1,
+    cells: lastCol,
+    fn: "getSheetHeaders_"
+  }, () => sheet.getRange(1, 1, 1, lastCol).getValues())[0]
     .map(value => String(value).trim());
 
 }
@@ -808,24 +1098,40 @@ function getSheetDataAsObjects(
 ) {
 
   const cacheKey = "SHEET_DATA_" + sheetName;
-  const scoped = DB_LOBBY_READ_CACHE_ && DB_LOCK_DEPTH_ === 0;
-  if (scoped && DB_LOBBY_READ_CACHE_.has(sheetName)) {
-    return JSON.parse(DB_LOBBY_READ_CACHE_.get(sheetName));
+
+  if (DB_SHEET_MEMO_.has(sheetName)) {
+    const memoStarted = Date.now();
+    const copy = DB_SHEET_MEMO_.get(sheetName).slice();
+    perfMark_("sheet_read", {
+      sheet: sheetName,
+      source: "memo",
+      rows: copy.length,
+      cells: 0,
+      ms: Date.now() - memoStarted,
+      fn: "getSheetDataAsObjects"
+    });
+    return copy;
   }
 
-  const allowCache =
-    useCache &&
-    DB_LOCK_DEPTH_ === 0 &&
-    !DB_NO_CACHE_TABLES_.has(sheetName);
+  const sharedTtl = DB_NO_CACHE_TABLES_.has(sheetName)
+    ? 0
+    : (DB_SHARED_CACHE_SECONDS_[sheetName] || (useCache ? CACHE_TTL_SECONDS : 0));
 
-  if (allowCache) {
-
+  if (sharedTtl > 0) {
+    const cacheStarted = Date.now();
     const cached = getCachedData(cacheKey);
-
-    if (cached !== null) {
-      return cached;
+    if (Array.isArray(cached)) {
+      DB_SHEET_MEMO_.set(sheetName, cached);
+      perfMark_("sheet_read", {
+        sheet: sheetName,
+        source: "script_cache",
+        rows: cached.length,
+        cells: 0,
+        ms: Date.now() - cacheStarted,
+        fn: "getSheetDataAsObjects"
+      });
+      return cached.slice();
     }
-
   }
 
   const sheet = getDatabaseSheet_(sheetName);
@@ -834,15 +1140,30 @@ function getSheetDataAsObjects(
   const lastCol = sheet.getLastColumn();
 
   if (lastCol === 0) {
+    perfMark_("sheet_read", {
+      sheet: sheetName,
+      source: "sheet",
+      rows: 0,
+      cells: 0,
+      ms: 0,
+      fn: "getSheetDataAsObjects"
+    });
     return [];
   }
 
-  const values = sheet.getRange(
+  const fetchRows = Math.max(lastRow, 1);
+  const values = perfTimedCall_("sheet_read", {
+    sheet: sheetName,
+    source: "sheet",
+    rows: fetchRows,
+    cells: fetchRows * lastCol,
+    fn: "getSheetDataAsObjects"
+  }, () => sheet.getRange(
     1,
     1,
-    Math.max(lastRow, 1),
+    fetchRows,
     lastCol
-  ).getValues();
+  ).getValues());
 
   const headers = values[0].map(
     value => String(value).trim()
@@ -889,18 +1210,17 @@ function getSheetDataAsObjects(
 
   }
 
-  if (allowCache) {
+  DB_SHEET_MEMO_.set(sheetName, rows);
 
-    setCachedData(
-      cacheKey,
-      rows,
-      CACHE_TTL_SECONDS
-    );
-
+  if (sharedTtl > 0) {
+    setCachedData(cacheKey, rows, sharedTtl);
   }
 
-  if (scoped) DB_LOBBY_READ_CACHE_.set(sheetName, JSON.stringify(rows));
-  return rows;
+  if (DB_LOBBY_READ_CACHE_ && DB_LOCK_DEPTH_ === 0) {
+    DB_LOBBY_READ_CACHE_.set(sheetName, JSON.stringify(rows));
+  }
+
+  return rows.slice();
 
 }
 
@@ -941,12 +1261,18 @@ function appendRowObject(sheetName, obj) {
       headers.length
     );
 
-    sheet.getRange(
+    perfTimedCall_("sheet_write", {
+      sheet: sheetName,
+      source: "sheet",
+      rows: 1,
+      cells: headers.length,
+      fn: "appendRowObject"
+    }, () => sheet.getRange(
       targetRow,
       1,
       1,
       headers.length
-    ).setValues([rowValues]);
+    ).setValues([rowValues]));
 
     invalidateCache(
       "SHEET_DATA_" + sheetName
@@ -1006,12 +1332,18 @@ function appendRowObjectsBatch(
       headers.length
     );
 
-    sheet.getRange(
+    perfTimedCall_("sheet_write", {
+      sheet: sheetName,
+      source: "sheet",
+      rows: matrix.length,
+      cells: matrix.length * headers.length,
+      fn: "appendRowObjectsBatch"
+    }, () => sheet.getRange(
       startRow,
       1,
       matrix.length,
       headers.length
-    ).setValues(matrix);
+    ).setValues(matrix));
 
     invalidateCache(
       "SHEET_DATA_" + sheetName
@@ -1060,26 +1392,22 @@ function updateRowById(
       return null;
     }
 
-    const ids = sheet.getRange(
-      2,
+    const rowNumber = findRowNumberByCell_(
+      sheet,
       idIndex + 1,
-      lastRow - 1,
-      1
-    ).getValues();
-
-    const index = ids.findIndex(row =>
-      String(row[0]) === String(idVal)
+      idVal,
+      lastRow - 1
     );
 
-    if (index === -1) {
+    if (!rowNumber) {
       return null;
     }
 
-    const rowNumber = index + 2;
-
     // ตรวจสอบชื่อคอลัมน์ก่อนเขียน
 
-    Object.keys(updatesObj).forEach(key => {
+    const keys = Object.keys(updatesObj);
+
+    keys.forEach(key => {
 
       if (!headers.includes(key)) {
 
@@ -1092,28 +1420,51 @@ function updateRowById(
 
     });
 
-    // เขียนเฉพาะเซลล์ที่ต้องแก้ไข
-    // ไม่เขียนทับสูตรหรือคอลัมน์อื่น
-
-    Object.keys(updatesObj).forEach(key => {
-
-      const colIndex = headers.indexOf(key);
-
-      sheet.getRange(
-        rowNumber,
-        colIndex + 1
-      ).setValue(
-        databaseCellValue_(updatesObj[key])
-      );
-
-    });
-
-    const updatedValues = sheet.getRange(
+    const currentValues = perfTimedCall_("sheet_read", {
+      sheet: sheetName,
+      source: "sheet",
+      rows: 1,
+      cells: headers.length,
+      fn: "updateRowById"
+    }, () => sheet.getRange(
       rowNumber,
       1,
       1,
       headers.length
-    ).getValues()[0];
+    ).getValues())[0];
+
+    const columns = keys.map(key => headers.indexOf(key));
+    const start = Math.min.apply(null, columns);
+    const end = Math.max.apply(null, columns);
+    const span = currentValues.slice(start, end + 1);
+
+    keys.forEach(key => {
+      span[headers.indexOf(key) - start] = databaseCellValue_(
+        updatesObj[key]
+      );
+    });
+
+    // เขียนช่วงคอลัมน์ที่แก้ครั้งเดียว
+    // คอลัมน์คั่นกลางใช้ค่าที่เพิ่งอ่าน จึงไม่เปลี่ยนสูตรนอกช่วงนี้
+
+    perfTimedCall_("sheet_write", {
+      sheet: sheetName,
+      source: "sheet",
+      rows: 1,
+      cells: span.length,
+      fn: "updateRowById"
+    }, () => sheet.getRange(
+      rowNumber,
+      start + 1,
+      1,
+      span.length
+    ).setValues([span]));
+
+    const updatedValues = currentValues.slice();
+
+    keys.forEach(key => {
+      updatedValues[headers.indexOf(key)] = updatesObj[key];
+    });
 
     const updatedRecord = {};
 
@@ -1172,12 +1523,18 @@ function deleteRowById(
       return false;
     }
 
-    const ids = sheet.getRange(
+    const ids = perfTimedCall_("sheet_read", {
+      sheet: sheetName,
+      source: "sheet",
+      rows: lastRow - 1,
+      cells: lastRow - 1,
+      fn: "deleteRowById"
+    }, () => sheet.getRange(
       2,
       idIndex + 1,
       lastRow - 1,
       1
-    ).getValues();
+    ).getValues());
 
     const index = ids.findIndex(row =>
       String(row[0]) === String(idVal)
@@ -1187,7 +1544,13 @@ function deleteRowById(
       return false;
     }
 
-    sheet.deleteRow(index + 2);
+    perfTimedCall_("sheet_write", {
+      sheet: sheetName,
+      source: "sheet",
+      rows: 1,
+      cells: 0,
+      fn: "deleteRowById"
+    }, () => sheet.deleteRow(index + 2));
 
     invalidateCache(
       "SHEET_DATA_" + sheetName
@@ -1251,12 +1614,18 @@ function replaceSheetData(
         headers.length
       );
 
-      sheet.getRange(
+      perfTimedCall_("sheet_write", {
+        sheet: sheetName,
+        source: "sheet",
+        rows: matrix.length,
+        cells: matrix.length * headers.length,
+        fn: "replaceSheetData"
+      }, () => sheet.getRange(
         2,
         1,
         matrix.length,
         headers.length
-      ).setValues(matrix);
+      ).setValues(matrix));
 
     }
 
@@ -1266,12 +1635,18 @@ function replaceSheetData(
 
     if (oldLastRow >= firstExtraRow) {
 
-      sheet.getRange(
+      perfTimedCall_("sheet_write", {
+        sheet: sheetName,
+        source: "sheet",
+        rows: oldLastRow - firstExtraRow + 1,
+        cells: (oldLastRow - firstExtraRow + 1) * headers.length,
+        fn: "replaceSheetData"
+      }, () => sheet.getRange(
         firstExtraRow,
         1,
         oldLastRow - firstExtraRow + 1,
         headers.length
-      ).clearContent();
+      ).clearContent());
 
     }
 
@@ -1363,6 +1738,13 @@ function setCachedData(
 // ============================================================
 
 function invalidateCache(key) {
+
+  const name = String(key || "");
+
+  if (name.indexOf("SHEET_DATA_") === 0) {
+    DB_MUTATED_ = true;
+    DB_SHEET_MEMO_.delete(name.slice("SHEET_DATA_".length));
+  }
 
   try {
 

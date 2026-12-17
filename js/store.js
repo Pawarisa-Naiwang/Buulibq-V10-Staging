@@ -995,21 +995,7 @@ const BackendStore = (() => {
   // ==========================================================
 
   async function saveCheckpoint(params) {
-
-    if (!params?.attempt_id) {
-
-      throw new Error(
-
-        "ไม่พบ Attempt ID"
-      );
-    }
-
-    return playerRequest(
-
-      "saveCheckpoint",
-
-      params
-    );
+    return { stored: "client", attempt_id: String(params?.attempt_id || "") };
   }
 
   // ==========================================================

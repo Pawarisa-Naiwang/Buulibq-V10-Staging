@@ -544,19 +544,23 @@ function getRoomParticipants(token, payload) {
     throw new Error("กรุณาระบุ room_id");
   }
 
-  const participants =
-    getSheetDataAsObjects("Participants")
-      .filter(p =>
-        String(p.room_id) === roomId
-      );
+  const roster = roomReadShared_(
+    "ROSTER_" + roomId + "_" + roomLobbyGeneration_(),
+    2,
+    () => {
+      const participants =
+        getSheetDataAsObjects("Participants")
+          .filter(p =>
+            String(p.room_id) === roomId
+          );
 
-  const attempts =
-    getSheetDataAsObjects("GameAttempts")
-      .filter(a =>
-        String(a.room_id) === roomId
-      );
+      const attempts =
+        getSheetDataAsObjects("GameAttempts")
+          .filter(a =>
+            String(a.room_id) === roomId
+          );
 
-  return participants.map(p => {
+      return participants.map(p => {
 
     const pAttempts = attempts.filter(a =>
       String(a.participant_id) ===
@@ -583,7 +587,11 @@ function getRoomParticipants(token, payload) {
 
     });
 
-  });
+      });
+    }
+  );
+
+  return roomApplyPresence_(roster || []);
 
 }
 
@@ -1523,23 +1531,11 @@ function reconnectPlayer(payload) {
 
   ) || null;
 
-  let checkpoint = null;
-
   let answeredQuestionIds = [];
 
   let activeSession = null;
 
   if (activeAttempt) {
-
-    const checkpoints =
-      getSheetDataAsObjects("PlayerCheckpoints");
-
-    checkpoint = checkpoints.find(c =>
-
-      String(c.attempt_id) ===
-        String(activeAttempt.attempt_id)
-
-    ) || null;
 
     const answers =
       getSheetDataAsObjects("Answers");
@@ -1604,7 +1600,7 @@ function reconnectPlayer(payload) {
 
     active_attempt: activeAttempt,
 
-    checkpoint: checkpoint,
+    checkpoint: null,
 
     answered_question_ids: answeredQuestionIds,
 

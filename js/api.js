@@ -14,6 +14,33 @@ const API_URL =
 
 const API_TIMEOUT = 30000;
 
+const PERF_CLIENT_ACTIONS = new Set([
+  "submitFreeAnswer",
+  "submitAnswer",
+  "getStageData",
+  "startFreeGame",
+  "getSessionStatus",
+]);
+
+function logClientPerf(action, fields) {
+  if (!PERF_CLIENT_ACTIONS.has(action)) {
+    return;
+  }
+
+  const entry = {
+    perf: "client",
+    action: action,
+  };
+
+  ["request_ms", "token_ms", "client_ms", "ok"].forEach((key) => {
+    if (fields && fields[key] !== undefined) {
+      entry[key] = fields[key];
+    }
+  });
+
+  console.info(JSON.stringify(entry));
+}
+
 const ADMIN_API_TIMEOUT = 60000;
 
 // ============================================================
@@ -504,7 +531,17 @@ async function postGameAPI(action, params = {}) {
 
   const originalUid = player.uid;
 
+  const clientStarted =
+    typeof performance !== "undefined" ? performance.now() : Date.now();
+
+  const tokenStarted = clientStarted;
+
   const token = await requirePlayerToken();
+
+  const tokenMs = Math.round(
+    (typeof performance !== "undefined" ? performance.now() : Date.now()) -
+      tokenStarted,
+  );
 
   const cleanParams = sanitizePlayerParams(params);
 
@@ -517,6 +554,13 @@ async function postGameAPI(action, params = {}) {
       "PLAYER_ACCOUNT_CHANGED",
     );
   }
+
+  const requestStarted =
+    typeof performance !== "undefined" ? performance.now() : Date.now();
+
+  let requestOk = false;
+
+  try {
 
   const raw = await fetchWithTimeout(
     API_URL,
@@ -566,7 +610,21 @@ async function postGameAPI(action, params = {}) {
     }
   }
 
+  requestOk = true;
+
   return result.data;
+
+  } finally {
+    const now =
+      typeof performance !== "undefined" ? performance.now() : Date.now();
+
+    logClientPerf(action, {
+      request_ms: Math.round(now - requestStarted),
+      token_ms: tokenMs,
+      client_ms: Math.round(now - clientStarted),
+      ok: requestOk,
+    });
+  }
 }
 
 // ============================================================
@@ -743,11 +801,7 @@ async function submitGameAnswer(params) {
 }
 
 async function saveGameCheckpoint(params) {
-  return postGameAPI(
-    "saveCheckpoint",
-
-    params,
-  );
+  return { stored: "client", attempt_id: String(params?.attempt_id || "") };
 }
 
 async function finishGameSession(params) {

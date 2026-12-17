@@ -695,10 +695,11 @@ function gameAttemptOwner_(payload) {
     throw new Error("ไม่พบ attempt_id");
   }
 
-  const attempt = getSheetDataAsObjects("GameAttempts")
-    .find(a =>
-      String(a.attempt_id) === attemptId
-    );
+  const attempt = findObjectById_(
+    "GameAttempts",
+    "attempt_id",
+    attemptId
+  );
 
   if (!attempt) {
     throw new Error("ไม่พบข้อมูลรอบการเล่น");
@@ -1014,10 +1015,13 @@ function gameHearts_(value) {
 // ============================================================
 
 function getSessionStatus(payload) {
+  const perfStarted = Date.now();
+
+  try {
 
   payload = payload || {};
 
-  const participant = gamePlayer_(payload);
+  const participant = requireRoomOwner_(payload);
 
   const session = gameSession_(
     payload.session_id
@@ -1063,6 +1067,13 @@ function getSessionStatus(payload) {
     server_time: new Date().toISOString()
 
   };
+
+  } finally {
+    perfMark_("game_validation", {
+      fn: "getSessionStatus",
+      ms: Date.now() - perfStarted
+    });
+  }
 
 }
 
@@ -1110,6 +1121,9 @@ function getActiveSession(payload) {
 // ============================================================
 
 function getStageData(payload) {
+  const perfStarted = Date.now();
+
+  try {
 
   payload = payload || {};
 
@@ -1135,7 +1149,7 @@ function getStageData(payload) {
     );
 
     if (!stage) {
-      throw new Error("ไม่พบข้อมูลด่าน");
+      throw new Error("ไม่พบด่านหรือด่านถูกปิดใช้งาน");
     }
 
     return stage;
@@ -1143,6 +1157,13 @@ function getStageData(payload) {
   }
 
   return stages;
+
+  } finally {
+    perfMark_("game_validation", {
+      fn: "getStageData",
+      ms: Date.now() - perfStarted
+    });
+  }
 
 }
 
@@ -1322,7 +1343,10 @@ function getQuestions(payload) {
     if (contentJsonMode_() && !sessionId) questions = contentReadSnapshot_("ATTEMPT",attempt.attempt_id).questions;
 
     const answeredQuestionIds =
-      getSheetDataAsObjects("Answers")
+      getColumnsAsObjects_("Answers", [
+        "attempt_id",
+        "question_id"
+      ])
 
         .filter(a =>
 
@@ -1378,9 +1402,11 @@ function submitAnswer(payload) {
 
   return withScriptLock(() => {
 
+    const perfValidationStarted = Date.now();
+
     const attempt = gameAttemptOwner_(payload);
 
-    if (payload.require_free_mode === true && (String(attempt.room_id) !== "FREE_PLAY" || String(attempt.session_type) !== "FREE" || String(attempt.session_id || "") !== "")) throw new Error("FREE_MODE_REQUIRED");
+    if (payload.require_free_mode === true && (String(attempt.room_id) !== "FREE_PLAY" || String(attempt.session_type) !== "FREE" || String(attempt.session_id || "") !== "")) throw new Error("ไม่ใช่รอบการเล่น Free Play");
 
     if (
       String(attempt.attempt_status) !== "IN_PROGRESS"
@@ -1423,7 +1449,11 @@ function submitAnswer(payload) {
     }
 
     const answers =
-      getSheetDataAsObjects("Answers")
+      getColumnsAsObjects_("Answers", [
+        "attempt_id",
+        "question_id",
+        "score_earned"
+      ])
 
         .filter(a =>
 
@@ -1471,6 +1501,13 @@ function submitAnswer(payload) {
       throw new Error("ข้อมูลเฉลยไม่ถูกต้อง");
     }
 
+    perfMark_("game_validation", {
+      fn: "submitAnswer",
+      ms: Date.now() - perfValidationStarted
+    });
+
+    const perfCalcStarted = Date.now();
+
     const isCorrect =
       selectedAnswer === correctAnswer;
 
@@ -1498,6 +1535,11 @@ function submitAnswer(payload) {
       ? currentHearts
 
       : Math.max(0, currentHearts - 1);
+
+    perfMark_("answer_calc", {
+      fn: "submitAnswer",
+      ms: Date.now() - perfCalcStarted
+    });
 
     appendRowObject("Answers", {
 
@@ -1563,113 +1605,11 @@ function submitAnswer(payload) {
 // ============================================================
 
 function saveCheckpoint(payload) {
-
   payload = payload || {};
-
-  return withScriptLock(() => {
-
-    const attempt = gameAttemptOwner_(payload);
-
-    if (
-      String(attempt.attempt_status) !== "IN_PROGRESS"
-    ) {
-      throw new Error("รอบการเล่นสิ้นสุดแล้ว");
-    }
-
-    if (attempt.session_id) {
-
-      const session = gameSession_(
-        attempt.session_id
-      );
-
-      gameEnsureSessionActive_(session);
-
-      gameSessionParticipant_(
-        session,
-        attempt.participant_id
-      );
-
-    }
-
-    let position = "";
-
-    if (payload.checkpoint_position !== undefined) {
-
-      position = typeof payload.checkpoint_position === "string"
-
-        ? payload.checkpoint_position
-
-        : JSON.stringify(payload.checkpoint_position);
-
-    }
-
-    if (
-      typeof position !== "string" ||
-      position.length > 10000 ||
-      /^[=+\-@\t\r\n]/.test(position.trim())
-    ) {
-      throw new Error("ข้อมูล Checkpoint ไม่ถูกต้อง");
-    }
-
-    const nowIso = new Date().toISOString();
-
-    const existing =
-      getSheetDataAsObjects("PlayerCheckpoints")
-
-        .find(c =>
-
-          String(c.attempt_id) ===
-            String(attempt.attempt_id)
-
-        );
-
-    if (existing) {
-
-      return updateRowById(
-
-        "PlayerCheckpoints",
-
-        "checkpoint_id",
-
-        existing.checkpoint_id,
-
-        {
-
-          checkpoint_position: position,
-
-          updated_at: nowIso
-
-        }
-
-      );
-
-    }
-
-    const checkpoint = {
-
-      checkpoint_id: generateId("CHK"),
-
-      participant_id: attempt.participant_id,
-
-      attempt_id: attempt.attempt_id,
-
-      stage_id: attempt.stage_id,
-
-      checkpoint_position: position,
-
-      updated_at: nowIso
-
-    };
-
-    appendRowObject(
-      "PlayerCheckpoints",
-      checkpoint
-    );
-
-    return checkpoint;
-
-  });
-
+  return {
+    stored: "client",
+    attempt_id: String(payload.attempt_id || "")
+  };
 }
 
 
