@@ -16,9 +16,11 @@ const API_TIMEOUT = 30000;
 
 const PERF_CLIENT_ACTIONS = new Set([
   "submitFreeAnswer",
+  "saveFreeAnswers",
   "submitAnswer",
   "getStageData",
   "startFreeGame",
+  "finishFreeGame",
   "getSessionStatus",
 ]);
 
@@ -68,6 +70,7 @@ const PLAYER_API_ACTIONS = new Set([
 
   "startFreeGame",
   "submitFreeAnswer",
+  "saveFreeAnswers",
   "cancelFreeGame",
   "finishFreeGame",
 

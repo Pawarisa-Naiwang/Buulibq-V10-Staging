@@ -434,6 +434,7 @@ function questPlayerActions_() {
 
     "startFreeGame",
     "submitFreeAnswer",
+    "saveFreeAnswers",
     "finishFreeGame",
     "cancelFreeGame",
 
@@ -649,25 +650,26 @@ function doPost(e) {
     // 4.7 Verify active player account
     // --------------------------------------------------------
 
-    const account = getSheetDataAsObjects(
+    const account = sheetRowById_(
 
       "PlayerAccounts",
 
-      true
+      "account_id",
 
-    ).find(a =>
-
-      String(a.account_id) ===
-        String(identity.account_id) &&
-
-      String(a.firebase_uid) ===
-        String(identity.firebase_uid) &&
-
-      String(a.status).toUpperCase() === "ACTIVE"
+      identity.account_id
 
     );
 
-    if (!account) {
+    if (
+
+      !account ||
+
+      String(account.firebase_uid) !==
+        String(identity.firebase_uid) ||
+
+      String(account.status).toUpperCase() !== "ACTIVE"
+
+    ) {
 
       throw new Error(
         "กรุณาสร้างบัญชีผู้เล่นและตั้งชื่อเล่นก่อนเริ่มเกม"
@@ -864,6 +866,106 @@ function doPost(e) {
 
         perfMark_("handler", {
           fn: "submitFreeAnswer",
+          ms: Date.now() - perfHandlerStarted
+        });
+
+        break;
+      }
+
+
+      case "saveFreeAnswers": {
+
+        const perfHandlerStarted = Date.now();
+
+        const incoming = Array.isArray(p.answers)
+          ? p.answers
+          : [];
+
+        if (!incoming.length || incoming.length > 20) {
+
+          throw new Error("ข้อมูลคำตอบไม่ถูกต้อง");
+
+        }
+
+        // เขียนทีละข้อด้วยกติกาเดิม แล้ว flush ให้ข้อถัดไปเห็นแถวที่เพิ่งเขียน
+        // คำตอบซ้ำถือว่าบันทึกแล้ว ไม่บวกคะแนนซ้ำ
+
+        data = withScriptLock(() => {
+
+          const saved = [];
+
+          incoming.forEach(item => {
+
+            const questionId = String(
+              item && item.question_id || ""
+            ).trim();
+
+            const selectedAnswer = String(
+              item && item.selected_answer || ""
+            ).trim().toUpperCase();
+
+            try {
+
+              saved.push(submitAnswer({
+
+                require_free_mode: true,
+
+                attempt_id: safePayload.attempt_id,
+
+                participant_id: identity.account_id,
+
+                account_id: identity.account_id,
+
+                firebase_uid: identity.firebase_uid,
+
+                room_id: "FREE_PLAY",
+
+                session_id: "",
+
+                stage_id: safePayload.stage_id,
+
+                session_type: "FREE",
+
+                question_id: questionId,
+
+                selected_answer: selectedAnswer
+
+              }));
+
+            } catch (error) {
+
+              const message = String(
+                error && error.message || ""
+              );
+
+              if (message.indexOf("คุณตอบคำถามข้อนี้แล้ว") !== -1) {
+
+                saved.push({
+
+                  duplicate: true,
+
+                  question_id: questionId
+
+                });
+
+              } else {
+
+                throw error;
+
+              }
+
+            }
+
+            SpreadsheetApp.flush();
+
+          });
+
+          return { saved: saved };
+
+        });
+
+        perfMark_("handler", {
+          fn: "saveFreeAnswers",
           ms: Date.now() - perfHandlerStarted
         });
 

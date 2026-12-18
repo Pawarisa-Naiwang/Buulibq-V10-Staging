@@ -19,9 +19,11 @@ let DB_MUTATED_ = false;
 // Timing only. Spans never include tokens, names, or answers.
 const PERF_WATCH_ = new Set([
   "submitFreeAnswer",
+  "saveFreeAnswers",
   "submitAnswer",
   "getStageData",
   "startFreeGame",
+  "finishFreeGame",
   "getSessionStatus"
 ]);
 
@@ -681,6 +683,45 @@ function sheetRowsByCell_(sheetName, columnName, value) {
     }
     return rows;
   }, []);
+}
+
+// ใช้แคชทั้งตารางเมื่อมีอยู่แล้ว
+// ถ้าไม่มี ให้อ่านเฉพาะแถวที่ตรงช่อง ไม่เปิดทั้งชีต
+
+function warmSheetCache_(sheetName) {
+  if (
+    DB_SHEET_MEMO_.has(sheetName) ||
+    DB_NO_CACHE_TABLES_.has(sheetName)
+  ) {
+    return;
+  }
+
+  const cacheStarted = Date.now();
+  const cached = getCachedData("SHEET_DATA_" + sheetName);
+
+  if (!Array.isArray(cached)) {
+    return;
+  }
+
+  DB_SHEET_MEMO_.set(sheetName, cached);
+  perfMark_("sheet_read", {
+    sheet: sheetName,
+    source: "script_cache",
+    rows: cached.length,
+    cells: 0,
+    ms: Date.now() - cacheStarted,
+    fn: "warmSheetCache_"
+  });
+}
+
+function sheetRowById_(sheetName, idCol, idVal) {
+  warmSheetCache_(sheetName);
+  return findObjectById_(sheetName, idCol, idVal);
+}
+
+function sheetRowsMatching_(sheetName, columnName, value) {
+  warmSheetCache_(sheetName);
+  return sheetRowsByCell_(sheetName, columnName, value);
 }
 
 function getColumnsAsObjects_(sheetName, columnNames) {

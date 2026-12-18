@@ -81,6 +81,7 @@ function routeAction(action, token, payload) {
     "submitReview",
     "startFreeGame",
     "submitFreeAnswer",
+    "saveFreeAnswers",
     "finishFreeGame"
   ]);
 

@@ -1180,12 +1180,22 @@ function enqueueQuizSave(question, selectedIndex) {
 
     selectedIndex,
 
+    started: false,
+
+    cancelled: false,
+
     done: false
   };
 
   job.promise = quizSaveTail
     .catch(() => {})
     .then(async () => {
+
+      if (job.cancelled || job.done) {
+        return;
+      }
+
+      job.started = true;
 
       await saveQuizAnswer(
         question,
@@ -1202,13 +1212,70 @@ function enqueueQuizSave(question, selectedIndex) {
   return job.promise;
 }
 
+async function saveFreeAnswersBatch(jobs) {
+
+  await verifyQuizAccount();
+
+  const first = buildQuizAnswerPayload(
+    jobs[0].question.id,
+    jobs[0].selectedIndex
+  );
+
+  const chunkSize = 20;
+
+  for (let index = 0; index < jobs.length; index += chunkSize) {
+
+    const chunk = jobs.slice(index, index + chunkSize);
+
+    await postGameAPI("saveFreeAnswers", {
+
+      attempt_id: first.attempt_id,
+
+      participant_id: first.participant_id,
+
+      room_id: "FREE_PLAY",
+
+      session_id: "",
+
+      stage_id: first.stage_id,
+
+      session_type: "FREE",
+
+      answers: chunk.map(job => {
+
+        const one = buildQuizAnswerPayload(
+          job.question.id,
+          job.selectedIndex
+        );
+
+        return {
+
+          question_id: one.question_id,
+
+          selected_answer: one.selected_answer
+        };
+      })
+    });
+  }
+}
+
 async function flushQuizSaves() {
 
-  for (const job of quizSaveJobs) {
+  const pending = quizSaveJobs.filter(job => !job.done);
 
-    if (job.done) {
-      continue;
-    }
+  if (!pending.length) {
+    return;
+  }
+
+  const inFlight = pending.filter(job => job.started);
+
+  const waiting = pending.filter(job => !job.started);
+
+  waiting.forEach(job => {
+    job.cancelled = true;
+  });
+
+  for (const job of inFlight) {
 
     try {
 
@@ -1223,6 +1290,55 @@ async function flushQuizSaves() {
 
       job.done = true;
     }
+  }
+
+  const rest = waiting.filter(job => !job.done);
+
+  if (!rest.length) {
+    return;
+  }
+
+  if (
+
+    rest.length > 1 &&
+
+    Game.playMode === "FREE" &&
+
+    !playIsAssessment()
+
+  ) {
+
+    try {
+
+      await saveFreeAnswersBatch(rest);
+
+      rest.forEach(job => {
+        job.done = true;
+      });
+
+      return;
+
+    } catch (error) {
+
+      console.warn(
+        "[FREE] batch save failed:",
+        error && error.message
+      );
+    }
+  }
+
+  for (const job of rest) {
+
+    if (job.done) {
+      continue;
+    }
+
+    await saveQuizAnswer(
+      job.question,
+      job.selectedIndex
+    );
+
+    job.done = true;
   }
 }
 

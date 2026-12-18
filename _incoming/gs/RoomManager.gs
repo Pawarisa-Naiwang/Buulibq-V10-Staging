@@ -778,18 +778,19 @@ function roomAccount_(payload) {
 
   }
 
-  const accounts =
-    getSheetDataAsObjects("PlayerAccounts", true);
-
-  const account = accounts.find(a =>
-
-    String(a.account_id) === accountId &&
-
-    String(a.status).toUpperCase() === "ACTIVE"
-
+  const account = sheetRowById_(
+    "PlayerAccounts",
+    "account_id",
+    accountId
   );
 
-  if (!account) {
+  if (
+
+    !account ||
+
+    String(account.status) !== "ACTIVE"
+
+  ) {
 
     throw new Error(
       "ไม่พบบัญชีผู้เล่นหรือบัญชีถูกระงับ"
@@ -1182,14 +1183,13 @@ function registerFreePlayer(payload) {
 
     const nowIso = new Date().toISOString();
 
-    const participants =
-      getSheetDataAsObjects("Participants");
-
-    let participant = participants.find(p =>
-
-      String(p.participant_id) === accountId
-
+    let participant = sheetRowById_(
+      "Participants",
+      "participant_id",
+      accountId
     );
+
+    let participantChanged = false;
 
     // บัญชีเดิม
 
@@ -1216,30 +1216,46 @@ function registerFreePlayer(payload) {
 
       }
 
-      const updates = {
+      const samePlayer =
 
-        player_name: playerName,
-        last_seen: nowIso,
-        connection_status: "ONLINE",
-        account_id: accountId
+        String(participant.player_name) === playerName &&
 
-      };
+        String(participant.account_id) === accountId &&
 
-      updateRowById(
+        String(participant.connection_status).toUpperCase() === "ONLINE";
 
-        "Participants",
-        "participant_id",
-        accountId,
-        updates
+      // แถวเดิมตรงอยู่แล้ว ไม่เขียนซ้ำทุกครั้งที่กดเริ่มเกม
 
-      );
+      if (!samePlayer) {
 
-      participant = {
+        const updates = {
 
-        ...participant,
-        ...updates
+          player_name: playerName,
+          last_seen: nowIso,
+          connection_status: "ONLINE",
+          account_id: accountId
 
-      };
+        };
+
+        updateRowById(
+
+          "Participants",
+          "participant_id",
+          accountId,
+          updates
+
+        );
+
+        participant = {
+
+          ...participant,
+          ...updates
+
+        };
+
+        participantChanged = true;
+
+      }
 
     }
 
@@ -1265,6 +1281,13 @@ function registerFreePlayer(payload) {
         participant
       );
 
+      participantChanged = true;
+
+    }
+
+    // แถวที่เพิ่งเขียนต้องถึงชีตก่อนการค้นหาแถวถัดไป
+    if (participantChanged) {
+      SpreadsheetApp.flush();
     }
 
     return {

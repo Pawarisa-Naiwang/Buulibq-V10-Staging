@@ -462,10 +462,11 @@ function cancelActivity(token, payload) {
 
     );
 
-    const attempts = getSheetDataAsObjects("GameAttempts")
-      .filter(a =>
-
-        String(a.session_id) === sessionId &&
+    const attempts = sheetRowsByCell_(
+      "GameAttempts",
+      "session_id",
+      sessionId
+    ).filter(a =>
 
         String(a.attempt_status) === "IN_PROGRESS"
 
@@ -651,20 +652,21 @@ function gamePlayer_(payload) {
       throw new Error("ไม่มีสิทธิ์ในข้อมูลผู้เล่นนี้");
     }
 
-    const participant =
-      getSheetDataAsObjects("Participants")
+    const participant = sheetRowById_(
+      "Participants",
+      "participant_id",
+      participantId
+    );
 
-        .find(p =>
+    if (
 
-          String(p.participant_id) === participantId &&
+      !participant ||
 
-          String(p.room_id) === "FREE_PLAY" &&
+      String(participant.room_id) !== "FREE_PLAY" ||
 
-          String(p.eligibility_status) === "ELIGIBLE"
+      String(participant.eligibility_status) !== "ELIGIBLE"
 
-        );
-
-    if (!participant) {
+    ) {
       throw new Error("ไม่พบผู้เล่น Free Play ที่มีสิทธิ์");
     }
 
@@ -828,11 +830,9 @@ function gameStageQuestions_(stageId) {
     ? Math.floor(Number(stage.question_limit))
     : 10;
 
-  return getSheetDataAsObjects("Questions", true)
+  return sheetRowsMatching_("Questions", "stage_id", stageId)
 
     .filter(q =>
-
-      String(q.stage_id) === String(stageId) &&
 
       String(q.is_active).toUpperCase() !== "FALSE" &&
 
@@ -1060,15 +1060,11 @@ function getSessionStatus(payload) {
     participant.participant_id
   );
 
-  const attempts =
-    getSheetDataAsObjects("GameAttempts")
-
-      .filter(a =>
-
-        String(a.session_id) ===
-          String(session.session_id)
-
-      );
+  const attempts = sheetRowsByCell_(
+    "GameAttempts",
+    "session_id",
+    session.session_id
+  );
 
   const completed = attempts.filter(a =>
 
@@ -1475,19 +1471,11 @@ function submitAnswer(payload) {
 
     }
 
-    const answers =
-      getColumnsAsObjects_("Answers", [
-        "attempt_id",
-        "question_id",
-        "score_earned"
-      ])
-
-        .filter(a =>
-
-          String(a.attempt_id) ===
-            String(attempt.attempt_id)
-
-        );
+    const answers = sheetRowsByCell_(
+      "Answers",
+      "attempt_id",
+      attempt.attempt_id
+    );
 
     const duplicate = answers.some(a =>
 
@@ -1690,14 +1678,15 @@ function gameTryCompleteSession_(sessionId) {
     return false;
   }
 
-  const attempts =
-    getSheetDataAsObjects("GameAttempts");
+  const attempts = sheetRowsByCell_(
+    "GameAttempts",
+    "session_id",
+    sessionId
+  );
 
   const allFinished = eligible.every(p =>
 
     attempts.some(a =>
-
-      String(a.session_id) === String(sessionId) &&
 
       String(a.participant_id) ===
         String(p.participant_id) &&
@@ -1778,15 +1767,11 @@ function completeGame(payload) {
     const questions =
       gameAttemptQuestions_(attempt);
 
-    const answers =
-      getSheetDataAsObjects("Answers")
-
-        .filter(a =>
-
-          String(a.attempt_id) ===
-            String(attempt.attempt_id)
-
-        );
+    const answers = sheetRowsByCell_(
+      "Answers",
+      "attempt_id",
+      attempt.attempt_id
+    );
 
     // ใช้คำตอบที่บันทึกในฐานข้อมูลเท่านั้น
 
