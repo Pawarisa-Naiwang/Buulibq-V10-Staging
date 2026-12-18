@@ -1035,6 +1035,25 @@ function gameInstantCandidates_(startedAt) {
     push(Math.round((serial - 25569) * 86400000));
   }
 
+  if (Number.isFinite(serial) && serial > 1e12 && serial < 1e14) {
+    push(serial);
+  }
+
+  const isoLocal = text.match(
+    /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/
+  );
+
+  if (isoLocal) {
+    push(new Date(
+      Number(isoLocal[1]),
+      Number(isoLocal[2]) - 1,
+      Number(isoLocal[3]),
+      Number(isoLocal[4]),
+      Number(isoLocal[5]),
+      Number(isoLocal[6] || 0)
+    ).getTime());
+  }
+
   return found;
 }
 
@@ -1043,7 +1062,15 @@ function gameElapsedSeconds_(startedAt, nowMs) {
   const options = [];
 
   gameInstantCandidates_(startedAt).forEach(ms => {
-    options.push(ms, ms - offset, ms + offset);
+    options.push(ms);
+    if (offset) {
+      options.push(
+        ms - offset,
+        ms + offset,
+        ms - 2 * offset,
+        ms + 2 * offset
+      );
+    }
   });
 
   let best = null;
@@ -1060,11 +1087,19 @@ function gameElapsedSeconds_(startedAt, nowMs) {
     }
   });
 
-  if (!best) {
-    throw new Error("ข้อมูลเวลาเริ่มเกมไม่ถูกต้อง");
+  return best ? best.seconds : null;
+}
+
+function gameDurationSeconds_(startedAt, nowMs, hintedSeconds) {
+  const fromSheet = gameElapsedSeconds_(startedAt, nowMs);
+  if (fromSheet != null) return fromSheet;
+
+  const hinted = Number(hintedSeconds);
+  if (Number.isFinite(hinted) && hinted >= 1 && hinted <= 12 * 3600) {
+    return Math.round(hinted);
   }
 
-  return best.seconds;
+  return 1;
 }
 
 function gamePointValue_(question) {
@@ -1914,9 +1949,10 @@ function completeGame(payload) {
 
     const nowIso = new Date(nowMs).toISOString();
 
-    const duration = gameElapsedSeconds_(
+    const duration = gameDurationSeconds_(
       attempt.started_at,
-      nowMs
+      nowMs,
+      payload.elapsed_seconds
     );
 
     // คำนวณดาวตามสัดส่วนข้อสอบ

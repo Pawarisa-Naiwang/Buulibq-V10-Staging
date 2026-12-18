@@ -837,7 +837,8 @@ async function handleStageCleared() {
 
     const saved =
       await finishFreeSync(
-        "COMPLETED"
+        "COMPLETED",
+        { silent: true }
       );
 
     if (!saved || !Game.remoteFinalized) {
@@ -932,6 +933,18 @@ async function handleStageCleared() {
       attemptId === Game.remoteAttemptId
     ) {
 
+      if (Game.level?.goalDesk && Game.player) {
+
+        Game.player.x =
+          Game.level.goalDesk.x -
+          Game.player.w -
+          28;
+
+        Game.player.vx = 0;
+
+        Game.player.vy = 0;
+      }
+
       Game.state = "PAUSED";
 
       lbSetHidden(
@@ -944,22 +957,18 @@ async function handleStageCleared() {
         "▶️"
       );
 
+      lbSetText(
+        "pauseHint",
+        "ยังบันทึกผลไม่สำเร็จ กรุณากดเล่นต่อ แล้วเดินไปที่เคาน์เตอร์อีกครั้ง"
+      );
+
       showGameToast(
 
-        "บันทึกหรืออ่านผลไม่สำเร็จ กรุณาลองใหม่",
+        "บันทึกผลไม่สำเร็จ กดเล่นต่อแล้วเดินไปที่เคาน์เตอร์อีกครั้ง",
 
         "hurt",
 
         5000
-      );
-
-      alert(
-
-        "ไม่สามารถแสดงผลการเล่นได้: " +
-
-        (error?.message || "") +
-
-        "\nกรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่"
       );
 
       updateTouchControlsVisibility();

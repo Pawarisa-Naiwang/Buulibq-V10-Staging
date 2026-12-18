@@ -975,7 +975,7 @@ function remoteGamePayload() {
 // 10. SAVE GAME RESULT TO APPS SCRIPT
 // ============================================================
 
-async function finishFreeSync(status) {
+async function finishFreeSync(status, options) {
 
   if (
     !Game.remoteAttemptId ||
@@ -1032,6 +1032,12 @@ async function finishFreeSync(status) {
                 0,
                 Math.min(5, Game.hearts)
               )
+            ),
+
+          elapsed_seconds:
+            Math.max(
+              1,
+              Math.round(currentPlaySeconds() || 0)
             )
         }
       );
@@ -1052,11 +1058,14 @@ async function finishFreeSync(status) {
 
     console.error(err);
 
-    alert(
-      "ยังบันทึกผลไม่สำเร็จ: " +
-      err.message +
-      " กรุณาลองบันทึกอีกครั้งก่อนออกจากเกม"
-    );
+    if (!options || !options.silent) {
+
+      alert(
+        "ยังบันทึกผลไม่สำเร็จ: " +
+        err.message +
+        " กรุณาลองบันทึกอีกครั้งก่อนออกจากเกม"
+      );
+    }
 
     return false;
 
@@ -2824,6 +2833,11 @@ function togglePauseGame() {
   if (Game.state === "PLAYING") {
     Game.playClockOffset = currentPlaySeconds();
     Game.playClockStart = 0;
+
+    const pauseHint = document.getElementById("pauseHint");
+    if (pauseHint) {
+      pauseHint.textContent = "พักหายใจสักครู่ แล้วกลับมาลุยต่อกันเถอะ!";
+    }
 
     Game.state = "PAUSED";
 

@@ -1571,6 +1571,8 @@ function questFinishPayload_(payload, attempt) {
 
   }
 
+  const hinted = Number(payload.elapsed_seconds);
+
   return {
 
     attempt_status:
@@ -1581,7 +1583,12 @@ function questFinishPayload_(payload, attempt) {
 
         : "COMPLETED",
 
-    hearts_remaining: hearts
+    hearts_remaining: hearts,
+
+    elapsed_seconds:
+      Number.isFinite(hinted) && hinted >= 1 && hinted <= 12 * 3600
+        ? Math.round(hinted)
+        : ""
 
   };
 
