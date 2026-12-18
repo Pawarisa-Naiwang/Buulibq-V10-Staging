@@ -1760,6 +1760,9 @@ function startSynchronizedCountdown(
   let count = 3;
 
   numEl.textContent = count;
+  numEl.classList.remove("hidden");
+  document.getElementById("countdownArt")?.classList.add("hidden");
+  document.getElementById("countdownDetail")?.classList.add("hidden");
 
   overlay.classList.remove("hidden");
 
@@ -1820,15 +1823,18 @@ function startSynchronizedCountdown(
         engineCountdown = null;
 
         labelEl.textContent = "กำลังเปิดประตูห้องสมุด";
-        numEl.textContent = sessionMeta.activityType + "-TEST";
-        let detail = document.getElementById("countdownDetail");
-        if (!detail) {
-          detail = document.createElement("p");
-          detail.id = "countdownDetail";
-          detail.className = "mt-4 max-w-sm px-6 text-center text-sm font-bold text-amber-100";
-          numEl.insertAdjacentElement("afterend", detail);
+        numEl.classList.add("hidden");
+        document.getElementById("countdownDetail")?.classList.add("hidden");
+        let art = document.getElementById("countdownArt");
+        if (!art) {
+          art = document.createElement("img");
+          art.id = "countdownArt";
+          art.src = "assets/training-room-loading.png";
+          art.alt = "Training room";
+          art.className = "mt-4 w-[min(86vw,420px)] h-auto rounded-[2rem] shadow-2xl";
+          numEl.insertAdjacentElement("afterend", art);
         }
-        detail.textContent = "กำลังจัดฉากจากจุดเริ่มต้น ผู้เล่นจะยังไม่เห็นเคาน์เตอร์ยืม-คืน";
+        art.classList.remove("hidden");
         overlay.classList.remove("hidden");
 
 // V10.1 - Recover lobby if startup fails.
