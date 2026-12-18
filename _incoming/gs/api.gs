@@ -887,80 +887,28 @@ function doPost(e) {
 
         }
 
-        // เขียนทีละข้อด้วยกติกาเดิม แล้ว flush ให้ข้อถัดไปเห็นแถวที่เพิ่งเขียน
+        // ตรวจทั้งชุดในหน่วยความจำ แล้วเขียนคำตอบครั้งเดียว
         // คำตอบซ้ำถือว่าบันทึกแล้ว ไม่บวกคะแนนซ้ำ
 
-        data = withScriptLock(() => {
+        data = saveFreeAnswersBatch_({
 
-          const saved = [];
+          attempt_id: safePayload.attempt_id,
 
-          incoming.forEach(item => {
+          participant_id: identity.account_id,
 
-            const questionId = String(
-              item && item.question_id || ""
-            ).trim();
+          account_id: identity.account_id,
 
-            const selectedAnswer = String(
-              item && item.selected_answer || ""
-            ).trim().toUpperCase();
+          firebase_uid: identity.firebase_uid,
 
-            try {
+          room_id: "FREE_PLAY",
 
-              saved.push(submitAnswer({
+          session_id: "",
 
-                require_free_mode: true,
+          stage_id: safePayload.stage_id,
 
-                attempt_id: safePayload.attempt_id,
+          session_type: "FREE",
 
-                participant_id: identity.account_id,
-
-                account_id: identity.account_id,
-
-                firebase_uid: identity.firebase_uid,
-
-                room_id: "FREE_PLAY",
-
-                session_id: "",
-
-                stage_id: safePayload.stage_id,
-
-                session_type: "FREE",
-
-                question_id: questionId,
-
-                selected_answer: selectedAnswer
-
-              }));
-
-            } catch (error) {
-
-              const message = String(
-                error && error.message || ""
-              );
-
-              if (message.indexOf("คุณตอบคำถามข้อนี้แล้ว") !== -1) {
-
-                saved.push({
-
-                  duplicate: true,
-
-                  question_id: questionId
-
-                });
-
-              } else {
-
-                throw error;
-
-              }
-
-            }
-
-            SpreadsheetApp.flush();
-
-          });
-
-          return { saved: saved };
+          answers: incoming
 
         });
 
@@ -981,6 +929,13 @@ function doPost(e) {
             participant_id: safePayload.participant_id || identity.account_id,
             room_id: safePayload.room_id || "FREE_PLAY"
           });
+          if (
+            String(attempt.room_id) !== "FREE_PLAY" ||
+            String(attempt.session_type) !== "FREE" ||
+            String(attempt.session_id || "") !== ""
+          ) {
+            throw new Error("ไม่ใช่รอบการเล่น Free Play");
+          }
           if (attempt.attempt_status === "CANCELLED") return {attempt_status:"CANCELLED"};
           if (attempt.attempt_status !== "IN_PROGRESS") throw new Error("Attempt already ended");
           const updated = updateRowById("GameAttempts", "attempt_id", attempt.attempt_id, {attempt_status:"CANCELLED", completed_at:new Date().toISOString()});
@@ -2058,17 +2013,13 @@ function upsertPlayerAccount_(identity, rawName) {
 
   return withScriptLock(() => {
 
-    const rows = getSheetDataAsObjects(
+    const existing = sheetRowById_(
 
       "PlayerAccounts",
 
-      true
+      "account_id",
 
-    );
-
-    const existing = rows.find(a =>
-
-      String(a.account_id) === accountId
+      accountId
 
     );
 
@@ -2105,12 +2056,34 @@ function upsertPlayerAccount_(identity, rawName) {
 
       }
 
+      if (String(existing.player_name || "") === name) {
+
+        return {
+
+          account_id: accountId,
+
+          firebase_uid: firebaseUid,
+
+          player_name: name
+
+        };
+
+      }
+
     }
 
 
     // --------------------------------------------------------
     // 12.2 Check duplicate nickname
     // --------------------------------------------------------
+
+    const rows = getSheetDataAsObjects(
+
+      "PlayerAccounts",
+
+      true
+
+    );
 
     const duplicate = rows.some(a => {
 
@@ -2167,21 +2140,23 @@ function upsertPlayerAccount_(identity, rawName) {
 
       );
 
-      const participant = getSheetDataAsObjects(
+      const participant = sheetRowById_(
 
         "Participants",
 
-        true
+        "participant_id",
 
-      ).find(p =>
-
-        String(p.participant_id) === accountId &&
-
-        String(p.room_id) === "FREE_PLAY"
+        accountId
 
       );
 
-      if (participant) {
+      if (
+
+        participant &&
+
+        String(participant.room_id) === "FREE_PLAY"
+
+      ) {
 
         updateRowById(
 

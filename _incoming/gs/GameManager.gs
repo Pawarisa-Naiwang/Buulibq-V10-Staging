@@ -1729,6 +1729,164 @@ function submitAnswer(payload) {
 // 23. PLAYER: SAVE CHECKPOINT
 // ============================================================
 
+function saveFreeAnswersBatch_(payload) {
+
+  payload = payload || {};
+
+  const items = Array.isArray(payload.answers)
+    ? payload.answers
+    : [];
+
+  return withScriptLock(() => {
+
+    const attempt = gameAttemptOwner_(payload);
+
+    if (
+      String(attempt.room_id) !== "FREE_PLAY" ||
+      String(attempt.session_type) !== "FREE" ||
+      String(attempt.session_id || "") !== ""
+    ) {
+      throw new Error("ไม่ใช่รอบการเล่น Free Play");
+    }
+
+    if (String(attempt.attempt_status) !== "IN_PROGRESS") {
+      throw new Error("รอบการเล่นสิ้นสุดแล้ว");
+    }
+
+    const existing = sheetRowsByCell_(
+      "Answers",
+      "attempt_id",
+      attempt.attempt_id
+    );
+
+    const seen = {};
+
+    let score = 0;
+
+    existing.forEach(answer => {
+      seen[String(answer.question_id)] = true;
+      score += Number(answer.score_earned) || 0;
+    });
+
+    let hearts = gameHearts_(attempt.hearts_remaining);
+
+    const questions = gameAttemptQuestions_(attempt);
+
+    const rows = [];
+
+    const saved = [];
+
+    let failure = null;
+
+    items.forEach(item => {
+
+      if (failure) return;
+
+      const questionId = String(
+        item && item.question_id || ""
+      ).trim();
+
+      const selectedAnswer = String(
+        item && item.selected_answer || ""
+      ).trim().toUpperCase();
+
+      if (
+        !questionId ||
+        !["A", "B", "C", "D"].includes(selectedAnswer)
+      ) {
+        failure = new Error("ข้อมูลคำตอบไม่ถูกต้อง");
+        return;
+      }
+
+      if (seen[questionId]) {
+        saved.push({
+          duplicate: true,
+          question_id: questionId
+        });
+        return;
+      }
+
+      if (hearts <= 0) {
+        failure = new Error("หัวใจหมดแล้ว กรุณาจบเกม");
+        return;
+      }
+
+      const question = questions.find(q =>
+        String(q.question_id) === questionId
+      );
+
+      if (!question) {
+        failure = new Error("คำถามนี้ไม่อยู่ในชุดข้อสอบของคุณ");
+        return;
+      }
+
+      const correctAnswer = String(
+        question.correct_answer || ""
+      ).trim().toUpperCase();
+
+      if (!["A", "B", "C", "D"].includes(correctAnswer)) {
+        failure = new Error("ข้อมูลเฉลยไม่ถูกต้อง");
+        return;
+      }
+
+      const isCorrect = selectedAnswer === correctAnswer;
+
+      const scoreEarned = isCorrect
+        ? gamePointValue_(question)
+        : 0;
+
+      if (!isCorrect) {
+        hearts = Math.max(0, hearts - 1);
+      }
+
+      score += scoreEarned;
+
+      seen[questionId] = true;
+
+      rows.push({
+        answer_id: generateId("ANS"),
+        attempt_id: attempt.attempt_id,
+        question_id: questionId,
+        selected_answer: selectedAnswer,
+        is_correct: isCorrect,
+        score_earned: scoreEarned,
+        answered_at: new Date().toISOString()
+      });
+
+      saved.push({
+        is_correct: isCorrect,
+        score_earned: scoreEarned,
+        total_score: score,
+        hearts_remaining: hearts,
+        question_id: questionId
+      });
+
+    });
+
+    if (rows.length) {
+
+      appendRowObjectsBatch("Answers", rows);
+
+      updateRowById(
+        "GameAttempts",
+        "attempt_id",
+        attempt.attempt_id,
+        {
+          score: score,
+          hearts_remaining: hearts
+        }
+      );
+
+    }
+
+    if (failure) throw failure;
+
+    return { saved: saved };
+
+  });
+
+}
+
 function saveCheckpoint(payload) {
   payload = payload || {};
   return {

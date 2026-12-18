@@ -2006,8 +2006,12 @@ function continueAfterQuiz() {
   Game.player.vx =
     0;
 
-  Game.state =
-    "PLAYING";
+  Game.state = Game.roomHold ? "PAUSED" : "PLAYING";
+
+  if (Game.roomHold) {
+
+    document.getElementById("pauseModal")?.classList.remove("hidden");
+  }
 
   updateHUD();
 

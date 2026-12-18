@@ -1553,7 +1553,7 @@ function watchActivityRoster(container, requestId, roomId, apply) {
       if (adminIsCurrent(container, requestId)) {
         loop();
       }
-    }, 1500);
+    }, 5000);
   }
 
   loop();

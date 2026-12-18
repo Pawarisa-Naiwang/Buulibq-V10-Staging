@@ -947,6 +947,8 @@ let engineGeneration = 0;
 
 let engineCountdown = null;
 
+let roomSessionTimer = null;
+
 function remoteGamePayload() {
 
   return {
@@ -1693,6 +1695,8 @@ async function startStage(
     updateTouchControlsVisibility();
     void finishFreeSync("GAME_OVER");
   }
+
+  watchRoomSession(generation);
 
   return true;
 }
@@ -2826,9 +2830,201 @@ bindHoldButton(
 // 19. PAUSE GAME
 // ============================================================
 
+function stopRoomSessionWatch() {
+
+  if (roomSessionTimer) {
+
+    clearInterval(roomSessionTimer);
+
+    roomSessionTimer = null;
+  }
+
+  Game.roomHold = false;
+}
+
+function roomSessionStatus(status) {
+
+  return String(
+    status?.session?.session_status || ""
+  ).toUpperCase();
+}
+
+function holdRoomSession(sessionStatus) {
+
+  if (Game.roomHold || Game.playMode !== "ROOM") return;
+
+  Game.roomHold = true;
+
+  Game.keys.left = false;
+
+  Game.keys.right = false;
+
+  const hint = document.getElementById("pauseHint");
+
+  if (hint) {
+
+    hint.textContent = sessionStatus === "PAUSED"
+      ? "วิทยากรพักกิจกรรมอยู่ กดเล่นต่อเมื่อกิจกรรมเดินต่อแล้ว"
+      : "รอบกิจกรรมนี้จบหรือถูกปิดแล้ว";
+  }
+
+  if (Game.state === "PLAYING") {
+
+    Game.state = "PAUSED";
+
+    document.getElementById("pauseModal")?.classList.remove("hidden");
+
+    const pauseButton = document.getElementById("btnPauseToggle");
+
+    if (pauseButton) pauseButton.textContent = "▶️";
+  } else {
+
+    showGameToast(
+      hint ? hint.textContent : "กิจกรรมถูกหยุด",
+      "info",
+      4000
+    );
+  }
+
+  updateTouchControlsVisibility();
+}
+
+async function releaseRoomHold() {
+
+  let status;
+
+  try {
+
+    status = await postGameAPI(
+      "getSessionStatus",
+      remoteGamePayload()
+    );
+
+  } catch (error) {
+
+    showGameToast(
+      "ยังตรวจสถานะกิจกรรมไม่ได้",
+      "hurt",
+      2500
+    );
+
+    return;
+  }
+
+  if (roomSessionStatus(status) !== "ACTIVE") {
+
+    showGameToast(
+      "กิจกรรมยังไม่เปิดให้เล่นต่อ",
+      "info",
+      2500
+    );
+
+    return;
+  }
+
+  Game.roomHold = false;
+
+  Game.state = "PLAYING";
+
+  document.getElementById("pauseModal")?.classList.add("hidden");
+
+  const pauseButton = document.getElementById("btnPauseToggle");
+
+  if (pauseButton) pauseButton.textContent = "⏸️";
+
+  const hint = document.getElementById("pauseHint");
+
+  if (hint) {
+
+    hint.textContent = "พักหายใจสักครู่ แล้วกลับมาลุยต่อกันเถอะ!";
+  }
+
+  updateTouchControlsVisibility();
+}
+
+function watchRoomSession(generation) {
+
+  stopRoomSessionWatch();
+
+  if (Game.playMode !== "ROOM" || !Game.sessionId) return;
+
+  const watchGeneration = generation;
+
+  roomSessionTimer = setInterval(() => {
+
+    if (
+      watchGeneration !== engineGeneration ||
+      Game.playMode !== "ROOM"
+    ) {
+
+      stopRoomSessionWatch();
+
+      return;
+    }
+
+    if (!["PLAYING", "QUIZ", "PAUSED"].includes(Game.state)) return;
+
+    postGameAPI(
+      "getSessionStatus",
+      remoteGamePayload()
+    ).then(status => {
+
+      if (watchGeneration !== engineGeneration) return;
+
+      const sessionStatus = roomSessionStatus(status);
+
+      if (sessionStatus === "ACTIVE") {
+
+        if (!Game.roomHold) return;
+
+        Game.roomHold = false;
+
+        if (Game.state === "PAUSED") {
+
+          Game.state = "PLAYING";
+
+          document.getElementById("pauseModal")?.classList.add("hidden");
+
+          const pauseButton = document.getElementById("btnPauseToggle");
+
+          if (pauseButton) pauseButton.textContent = "⏸️";
+
+          updateTouchControlsVisibility();
+        }
+
+        return;
+      }
+
+      holdRoomSession(sessionStatus);
+
+    }).catch(error => {
+
+      const message = String(error?.message || "");
+
+      if (
+        message.includes("ไม่มีสิทธิ์") ||
+        message.includes("ถูกปิด")
+      ) {
+
+        holdRoomSession("CLOSED");
+      }
+
+    });
+
+  }, 12000);
+}
+
 function togglePauseGame() {
 
-  if (Game.playMode === "ROOM") return;
+  if (Game.playMode === "ROOM") {
+
+    if (Game.roomHold) {
+
+      void releaseRoomHold();
+    }
+
+    return;
+  }
 
   if (Game.state === "PLAYING") {
     Game.playClockOffset = currentPlaySeconds();
@@ -3078,6 +3274,8 @@ async function returnToHomeMenu() {
   if (typeof rememberPlace === "function") rememberPlace({ kind: "menu" });
 
   engineGeneration++;
+
+  stopRoomSessionWatch();
 
   if (engineCountdown) {
 

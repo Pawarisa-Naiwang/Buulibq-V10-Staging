@@ -982,6 +982,8 @@ function migrateDatabaseSchema() {
 
         result.created_sheets.push(sheetName);
 
+        sheet.setFrozenRows(1);
+
       }
 
       const currentHeaders = getSheetHeaders_(sheet);
@@ -1030,13 +1032,18 @@ function migrateDatabaseSchema() {
 
         });
 
-      }
+        sheet.setFrozenRows(1);
 
-      sheet.setFrozenRows(1);
+      }
 
     });
 
-    invalidateAllCaches();
+    if (
+      result.created_sheets.length > 0 ||
+      result.added_columns.length > 0
+    ) {
+      invalidateAllCaches();
+    }
 
     console.log("==========================");
     console.log("DATABASE SCHEMA MIGRATION");

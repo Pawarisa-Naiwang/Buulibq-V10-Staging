@@ -169,9 +169,6 @@ function getRooms(token, payload) {
 
   checkAdminPermission(token, "ADMIN");
 
-  try { migrateDatabaseSchema(); } catch (error) {}
-  try { purgeInactiveRoomPlayers_(); } catch (error) {}
-
   const rooms =
     getSheetDataAsObjects("GameRooms");
 

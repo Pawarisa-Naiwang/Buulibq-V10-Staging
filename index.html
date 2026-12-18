@@ -1479,22 +1479,65 @@
 
     <!-- Game System -->
     <script src="js/game-renderer.js"></script>
-    <script src="js/game-engine.js?v=save1"></script>
-    <script src="js/quiz.js?v=cook2"></script>
+    <script src="js/game-engine.js?v=cook3"></script>
+    <script src="js/quiz.js?v=cook3"></script>
     <script src="js/leaderboard.js?v=save1"></script>
     <script src="js/room.js"></script>
 
-    <!-- Admin Dashboard v2.3.0 -->
-    <script src="js/admin.js"></script>
+    <script>
+      (function () {
+        var sources = [
+          "js/admin.js?v=cook3",
+          "js/admin-reports.js?v=cook3",
+          "js/admin-reviews.js?v=cook3",
+          "js/admin-leaderboard.js?v=cook3"
+        ];
+        var loading = null;
 
-    <!-- Admin Report & Analytics v2.4.0 -->
-    <script src="js/admin-reports.js"></script>
+        function loadOne(src) {
+          return new Promise(function (resolve, reject) {
+            var script = document.createElement("script");
+            script.src = src;
+            script.onload = function () { resolve(); };
+            script.onerror = function () { reject(new Error(src)); };
+            document.body.appendChild(script);
+          });
+        }
 
-    <!-- Admin Review Management v2.5.0 -->
-    <script src="js/admin-reviews.js"></script>
+        window.loadAdminModules = function () {
+          if (window.questAdminUIInitialized) {
+            return Promise.resolve();
+          }
+          if (!loading) {
+            loading = sources.reduce(function (chain, src) {
+              return chain.then(function () { return loadOne(src); });
+            }, Promise.resolve());
+          }
+          return loading;
+        };
 
-    <!-- Admin Leaderboard Management v2.6.0 -->
-    <script src="js/admin-leaderboard.js"></script>
+        document.addEventListener("DOMContentLoaded", function () {
+          var button = document.getElementById("btnOpenAdmin");
+          if (!button) return;
+
+          button.addEventListener("click", function (event) {
+            if (window.questAdminUIInitialized) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (button.dataset.adminLoading === "1") return;
+            button.dataset.adminLoading = "1";
+            window.loadAdminModules().then(function () {
+              button.dataset.adminLoading = "0";
+              button.click();
+            }).catch(function () {
+              loading = null;
+              button.dataset.adminLoading = "0";
+              alert("เปิดแผงควบคุมไม่สำเร็จ กรุณาลองใหม่");
+            });
+          }, true);
+        });
+      })();
+    </script>
 
     <!-- Main Application -->
     <script src="js/main.js"></script>
