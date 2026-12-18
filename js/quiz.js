@@ -1172,6 +1172,130 @@ async function saveQuizAnswer(question, selectedIndex) {
 
 const quizSaveJobs = [];
 
+function pendingFreeAnswerKey() {
+
+  return "buuFreeAns:" + String(
+    Game.remoteAttemptId || ""
+  );
+}
+
+function rememberPendingFreeAnswer(question, selectedIndex) {
+
+  if (!Game.remoteAttemptId) return;
+
+  const one = buildQuizAnswerPayload(
+    question.id,
+    selectedIndex
+  );
+
+  const key = pendingFreeAnswerKey();
+
+  let list = [];
+
+  try {
+
+    list = JSON.parse(
+      sessionStorage.getItem(key) || "[]"
+    );
+
+  } catch (error) {
+
+    list = [];
+  }
+
+  if (
+    !list.some(item =>
+      String(item.question_id) === String(one.question_id)
+    )
+  ) {
+
+    list.push({
+
+      question_id: one.question_id,
+
+      selected_answer: one.selected_answer
+    });
+
+    sessionStorage.setItem(
+      key,
+      JSON.stringify(list)
+    );
+  }
+}
+
+function collectPendingFreeAnswers() {
+
+  const map = new Map();
+
+  try {
+
+    const stored = JSON.parse(
+      sessionStorage.getItem(pendingFreeAnswerKey()) || "[]"
+    );
+
+    stored.forEach(item => {
+
+      const questionId = String(
+        item && item.question_id || ""
+      ).trim();
+
+      const selected = String(
+        item && item.selected_answer || ""
+      ).trim().toUpperCase();
+
+      if (questionId && ["A", "B", "C", "D"].includes(selected)) {
+
+        map.set(questionId, selected);
+      }
+    });
+
+  } catch (error) {
+
+    // คิวในเครื่องอ่านไม่ได้ ก็ใช้คิวที่ยังอยู่ในหน้านี้
+  }
+
+  quizSaveJobs.forEach(job => {
+
+    if (job.done) return;
+
+    const one = buildQuizAnswerPayload(
+      job.question.id,
+      job.selectedIndex
+    );
+
+    map.set(
+      String(one.question_id),
+      String(one.selected_answer).toUpperCase()
+    );
+  });
+
+  return [...map.entries()].map(
+    ([question_id, selected_answer]) => ({
+
+      question_id,
+
+      selected_answer
+    })
+  );
+}
+
+function markPendingFreeAnswersSaved() {
+
+  quizSaveJobs.forEach(job => {
+
+    job.done = true;
+  });
+
+  try {
+
+    sessionStorage.removeItem(pendingFreeAnswerKey());
+
+  } catch (error) {
+
+    // ไม่มีที่เก็บในเครื่องก็ไม่ต้องลบ
+  }
+}
+
 function enqueueQuizSave(question, selectedIndex) {
 
   const job = {
@@ -1186,6 +1310,26 @@ function enqueueQuizSave(question, selectedIndex) {
 
     done: false
   };
+
+  if (
+
+    Game.playMode === "FREE" &&
+
+    !playIsAssessment()
+
+  ) {
+
+    job.promise = Promise.resolve();
+
+    quizSaveJobs.push(job);
+
+    rememberPendingFreeAnswer(
+      question,
+      selectedIndex
+    );
+
+    return job.promise;
+  }
 
   job.promise = quizSaveTail
     .catch(() => {})

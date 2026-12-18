@@ -946,53 +946,97 @@ function doPost(e) {
       }
       case "finishFreeGame": {
 
-        const attempt = gameAttemptOwner_({
+        const incoming = Array.isArray(p.answers)
+          ? p.answers
+          : [];
 
-          ...safePayload,
-
-          room_id: "FREE_PLAY",
-
-          participant_id: identity.account_id
-
-        });
-
-        if (
-
-          String(attempt.room_id) !== "FREE_PLAY" ||
-
-          String(attempt.session_type) !== "FREE" ||
-
-          String(attempt.session_id || "") !== ""
-
-        ) {
-
-          throw new Error(
-            "ไม่ใช่รอบการเล่น Free Play"
-          );
-
+        if (incoming.length > 40) {
+          throw new Error("ข้อมูลคำตอบไม่ถูกต้อง");
         }
 
-        const finishPayload = questFinishPayload_(
+        data = withScriptLock(() => {
 
-          p,
+          let gradedAnswers = null;
 
-          attempt
+          if (incoming.length) {
 
-        );
+            const batch = saveFreeAnswersBatch_({
 
-        data = completeGame({
+              attempt_id: safePayload.attempt_id,
 
-          ...finishPayload,
+              participant_id: identity.account_id,
 
-          account_id: identity.account_id,
+              account_id: identity.account_id,
 
-          firebase_uid: identity.firebase_uid,
+              firebase_uid: identity.firebase_uid,
 
-          participant_id: attempt.participant_id,
+              room_id: "FREE_PLAY",
 
-          attempt_id: attempt.attempt_id,
+              session_id: "",
 
-          room_id: "FREE_PLAY"
+              stage_id: safePayload.stage_id,
+
+              session_type: "FREE",
+
+              answers: incoming
+
+            });
+
+            gradedAnswers = batch.allAnswers;
+
+          }
+
+          const attempt = gameAttemptOwner_({
+
+            ...safePayload,
+
+            room_id: "FREE_PLAY",
+
+            participant_id: identity.account_id
+
+          });
+
+          if (
+
+            String(attempt.room_id) !== "FREE_PLAY" ||
+
+            String(attempt.session_type) !== "FREE" ||
+
+            String(attempt.session_id || "") !== ""
+
+          ) {
+
+            throw new Error(
+              "ไม่ใช่รอบการเล่น Free Play"
+            );
+
+          }
+
+          const finishPayload = questFinishPayload_(
+
+            p,
+
+            attempt
+
+          );
+
+          return completeGame({
+
+            ...finishPayload,
+
+            account_id: identity.account_id,
+
+            firebase_uid: identity.firebase_uid,
+
+            participant_id: attempt.participant_id,
+
+            attempt_id: attempt.attempt_id,
+
+            room_id: "FREE_PLAY",
+
+            graded_answers: gradedAnswers
+
+          });
 
         });
 

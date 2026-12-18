@@ -1011,7 +1011,11 @@ async function finishFreeSync(status, options) {
       );
     }
 
-    if (typeof flushQuizSaves === "function") {
+    const freeFinish =
+      Game.playMode !== "ROOM" &&
+      !playIsAssessment();
+
+    if (!freeFinish && typeof flushQuizSaves === "function") {
       await flushQuizSaves();
     }
 
@@ -1040,9 +1044,21 @@ async function finishFreeSync(status, options) {
             Math.max(
               1,
               Math.round(currentPlaySeconds() || 0)
-            )
+            ),
+
+          answers: freeFinish &&
+            typeof collectPendingFreeAnswers === "function"
+            ? collectPendingFreeAnswers()
+            : undefined
         }
       );
+
+    if (
+      freeFinish &&
+      typeof markPendingFreeAnswersSaved === "function"
+    ) {
+      markPendingFreeAnswersSaved();
+    }
 
     Game.remoteResult = result;
 

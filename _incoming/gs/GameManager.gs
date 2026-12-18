@@ -1387,6 +1387,7 @@ function getQuestions(payload) {
     }
 
     let attempt = null;
+    let createdAttempt = false;
 
     if (sessionId) {
 
@@ -1479,12 +1480,15 @@ function getQuestions(payload) {
         attempt
       );
 
+      createdAttempt = true;
+
     }
 
     if (contentJsonMode_() && !sessionId) questions = contentReadSnapshot_("ATTEMPT",attempt.attempt_id).questions;
 
-    const answeredQuestionIds =
-      sheetRowsByCell_(
+    const answeredQuestionIds = createdAttempt
+      ? []
+      : sheetRowsByCell_(
         "Answers",
         "attempt_id",
         attempt.attempt_id
@@ -1881,7 +1885,10 @@ function saveFreeAnswersBatch_(payload) {
 
     if (failure) throw failure;
 
-    return { saved: saved };
+    return {
+      saved: saved,
+      allAnswers: existing.concat(rows)
+    };
 
   });
 
@@ -2035,11 +2042,13 @@ function completeGame(payload) {
     const questions =
       gameAttemptQuestions_(attempt);
 
-    const answers = sheetRowsByCell_(
-      "Answers",
-      "attempt_id",
-      attempt.attempt_id
-    );
+    const answers = Array.isArray(payload.graded_answers)
+      ? payload.graded_answers
+      : sheetRowsByCell_(
+        "Answers",
+        "attempt_id",
+        attempt.attempt_id
+      );
 
     // ใช้คำตอบที่บันทึกในฐานข้อมูลเท่านั้น
 
@@ -2219,14 +2228,11 @@ function completeGame(payload) {
     // ป้องกันการสร้าง Leaderboard ซ้ำ
 
     const leaderboardExists =
-      getSheetDataAsObjects("Leaderboards")
-
-        .some(l =>
-
-          String(l.attempt_id) ===
-            String(attempt.attempt_id)
-
-        );
+      sheetRowsByCell_(
+        "Leaderboards",
+        "attempt_id",
+        attempt.attempt_id
+      ).length > 0;
 
     if (!leaderboardExists) {
 
