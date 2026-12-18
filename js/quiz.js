@@ -387,7 +387,9 @@ function openQuizModal(
 
     "quizStarReward",
 
-    `+${question.stars}`
+    (Game.playMode === "ROOM" || playIsAssessment())
+      ? "ห้องอบรม"
+      : `+${question.stars}`
   );
 
   quizSetText(
@@ -1902,7 +1904,7 @@ async function handleQuizAnswer(
     return;
   }
 
-  if (playIsAssessment()) {
+  if (Game.playMode === "ROOM" || playIsAssessment()) {
 
     sound.uiClick();
 

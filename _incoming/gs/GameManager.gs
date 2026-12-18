@@ -2153,6 +2153,53 @@ function gameTryCompleteSession_(sessionId) {
 // 25. PLAYER: COMPLETE GAME
 // ============================================================
 
+function gameAnswerReview_(questions, answers, revealKey) {
+
+  const byQuestion = {};
+
+  (answers || []).forEach(answer => {
+    byQuestion[String(answer.question_id)] = answer;
+  });
+
+  return (questions || []).map((question, index) => {
+
+    const saved = byQuestion[String(question.question_id)] || null;
+
+    const selected = saved
+      ? String(saved.selected_answer || "").trim().toUpperCase()
+      : "";
+
+    const correct = saved
+      ? (
+          saved.is_correct === true ||
+          String(saved.is_correct).toUpperCase() === "TRUE"
+        )
+      : false;
+
+    const row = {
+      question_number: index + 1,
+      question_text: String(question.question_text || ""),
+      selected_answer: selected,
+      is_correct: correct,
+      option_a: String(question.option_a || ""),
+      option_b: String(question.option_b || ""),
+      option_c: String(question.option_c || ""),
+      option_d: String(question.option_d || "")
+    };
+
+    if (revealKey) {
+      row.correct_answer = String(
+        question.correct_answer || ""
+      ).trim().toUpperCase();
+      row.explanation = String(question.explanation || "");
+    }
+
+    return row;
+
+  });
+
+}
+
 function completeGame(payload) {
 
   payload = payload || {};
@@ -2458,7 +2505,15 @@ function completeGame(payload) {
 
       duration: duration,
 
-      session_completed: sessionCompleted
+      session_completed: sessionCompleted,
+
+      answer_review: assessment
+        ? gameAnswerReview_(
+            questions,
+            answers,
+            String(attempt.session_type).toUpperCase() === "POST"
+          )
+        : []
 
     };
 

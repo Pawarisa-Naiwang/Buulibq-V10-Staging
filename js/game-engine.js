@@ -1819,11 +1819,23 @@ function startSynchronizedCountdown(
 
         engineCountdown = null;
 
-       
-overlay.classList.add("hidden");
+        labelEl.textContent = "กำลังเปิดประตูห้องสมุด";
+        numEl.textContent = sessionMeta.activityType + "-TEST";
+        let detail = document.getElementById("countdownDetail");
+        if (!detail) {
+          detail = document.createElement("p");
+          detail.id = "countdownDetail";
+          detail.className = "mt-4 max-w-sm px-6 text-center text-sm font-bold text-amber-100";
+          numEl.insertAdjacentElement("afterend", detail);
+        }
+        detail.textContent = "กำลังจัดฉากจากจุดเริ่มต้น ผู้เล่นจะยังไม่เห็นเคาน์เตอร์ยืม-คืน";
+        overlay.classList.remove("hidden");
 
 // V10.1 - Recover lobby if startup fails.
 Promise.resolve(startStage(stageId, sessionMeta))
+  .finally(() => {
+    overlay.classList.add("hidden");
+  })
   .then(ok => {
     if (!ok && Game.state === "COUNTDOWN") {
       Game.state = "LOBBY";

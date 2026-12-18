@@ -726,6 +726,114 @@ function shouldRequestGameReview() {
 // 13. OPEN REVIEW MODAL
 // ============================================================
 
+function answerChoiceLabel(letter, row) {
+
+  const key = String(letter || "").trim().toUpperCase();
+
+  const names = { A: "ก.", B: "ข.", C: "ค.", D: "ง." };
+
+  const text = row
+    ? String(row["option_" + key.toLowerCase()] || "")
+    : "";
+
+  if (!names[key]) return "ไม่ได้ตอบ";
+
+  return text ? names[key] + " " + text : names[key];
+}
+
+function openAnswerSheet(onContinue) {
+
+  const review = Array.isArray(Game.remoteResult?.answer_review)
+    ? Game.remoteResult.answer_review
+    : [];
+
+  if (!review.length) {
+    onContinue();
+    return;
+  }
+
+  let modal = document.getElementById("answerSheetModal");
+
+  if (!modal) {
+
+    modal = document.createElement("div");
+    modal.id = "answerSheetModal";
+    modal.className = "fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-3 bg-purple-950/85 backdrop-blur-md";
+    modal.innerHTML =
+      '<div class="flex max-h-[88vh] w-full max-w-lg flex-col rounded-3xl border-4 border-amber-300 bg-amber-50 p-4 shadow-2xl">' +
+      '<p class="text-center text-xs font-extrabold text-purple-700">ใบตรวจคำตอบ</p>' +
+      '<h2 data-title class="text-center text-xl font-extrabold text-purple-950"></h2>' +
+      '<p data-note class="mt-1 text-center text-xs font-bold text-purple-800"></p>' +
+      '<div data-sheet class="mt-3 flex-1 space-y-2 overflow-y-auto pr-1"></div>' +
+      '<button type="button" data-next class="btn-3d mt-3 w-full rounded-2xl bg-purple-700 py-3 font-extrabold text-white">ดูคะแนนรวม</button>' +
+      "</div>";
+    document.body.appendChild(modal);
+  }
+
+  const correctCount = review.filter(item => item.is_correct).length;
+
+  modal.querySelector("[data-title]").textContent =
+    "ถูก " + correctCount + " จาก " + review.length + " ข้อ";
+
+  modal.querySelector("[data-note]").textContent =
+    Game.activityType === "POST"
+      ? "เฉลยแต่ละข้ออยู่ด้านล่าง"
+      : "รอบ PRE บอกแค่ถูกหรือผิด เฉลยตัวเลือกจะเปิดเมื่อจบ POST-TEST";
+
+  const sheet = modal.querySelector("[data-sheet]");
+  sheet.replaceChildren();
+
+  review.forEach(item => {
+
+    const card = document.createElement("article");
+    card.className = item.is_correct
+      ? "rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-3"
+      : "rounded-2xl border-2 border-rose-300 bg-rose-50 p-3";
+
+    const title = document.createElement("p");
+    title.className = "text-xs font-extrabold";
+    title.textContent = "ข้อ " + item.question_number +
+      (item.is_correct ? " • ถูก" : " • ผิด");
+    card.appendChild(title);
+
+    const question = document.createElement("p");
+    question.className = "mt-1 text-sm font-bold text-slate-900";
+    question.textContent = String(item.question_text || "");
+    card.appendChild(question);
+
+    const picked = document.createElement("p");
+    picked.className = "mt-1 text-xs font-semibold text-slate-700";
+    picked.textContent = "คุณเลือก " + answerChoiceLabel(item.selected_answer, item);
+    card.appendChild(picked);
+
+    if (item.correct_answer) {
+
+      const key = document.createElement("p");
+      key.className = "mt-1 text-xs font-extrabold text-purple-900";
+      key.textContent = "เฉลย " + answerChoiceLabel(item.correct_answer, item);
+      card.appendChild(key);
+    }
+
+    if (item.explanation) {
+
+      const note = document.createElement("p");
+      note.className = "mt-1 text-xs font-semibold text-slate-600";
+      note.textContent = String(item.explanation);
+      card.appendChild(note);
+    }
+
+    sheet.appendChild(card);
+  });
+
+  modal.querySelector("[data-next]").onclick = () => {
+    modal.classList.add("hidden");
+    onContinue();
+  };
+
+  modal.classList.remove("hidden");
+  updateTouchControlsVisibility();
+}
+
 function openBackendReviewModal() {
 
   Game.state = "REVIEW";
@@ -909,16 +1017,21 @@ async function handleStageCleared() {
     // ไม่สร้าง Leaderboard ID เอง
     // ไม่สร้าง Session ID เอง
 
-    if (shouldRequestGameReview()) {
+    const afterAnswerSheet = async () => {
 
-      openBackendReviewModal();
+      if (shouldRequestGameReview()) {
 
-    } else {
+        openBackendReviewModal();
 
-      await showVictorySummaryModal(
-        victoryFinalTime
-      );
-    }
+      } else {
+
+        await showVictorySummaryModal(
+          victoryFinalTime
+        );
+      }
+    };
+
+    openAnswerSheet(afterAnswerSheet);
 
   } catch (error) {
 
