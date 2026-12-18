@@ -907,11 +907,17 @@ function databaseCellValue_(value) {
 
   // ป้องกันข้อความจากผู้ใช้ถูกประมวลผลเป็นสูตร
 
-  if (
-    typeof value === "string" &&
-    /^\s*[=+@-]/.test(value)
-  ) {
-    return "'" + value;
+  if (typeof value === "string") {
+
+    // เวลาแบบ ISO ต้องเป็นข้อความ
+    // ถ้าปล่อยให้ชีตแปลงเป็นวันที่ เวลาที่อ่านกลับจะเลื่อนไปหลายชั่วโมง
+
+    if (
+      /^\s*[=+@-]/.test(value) ||
+      /^\d{4}-\d{2}-\d{2}T/.test(value.trim())
+    ) {
+      return "'" + value;
+    }
   }
 
   if (

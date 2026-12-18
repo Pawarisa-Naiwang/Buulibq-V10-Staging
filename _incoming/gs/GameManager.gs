@@ -972,24 +972,99 @@ function gameSanitizeQuestions_(questions, includeAnswerKey) {
 // 16. HELPER: SAFE SCORE
 // ============================================================
 
-function gameElapsedSeconds_(startedAt, nowMs) {
-  const startedMs = new Date(startedAt).getTime();
-  if (!Number.isFinite(startedMs)) {
-    throw new Error("ข้อมูลเวลาเริ่มเกมไม่ถูกต้อง");
+function sheetZoneOffsetMs_(nowMs) {
+  try {
+    const tz = getSpreadsheet().getSpreadsheetTimeZone() ||
+      Session.getScriptTimeZone() ||
+      "Asia/Bangkok";
+    const stamp = Utilities.formatDate(new Date(nowMs), tz, "Z");
+    const match = String(stamp).match(/([+-])(\d{2})(\d{2})/);
+    if (!match) return 7 * 3600000;
+    const sign = match[1] === "-" ? -1 : 1;
+    return sign * (Number(match[2]) * 60 + Number(match[3])) * 60000;
+  } catch (error) {
+    return 7 * 3600000;
   }
-  let seconds = Math.round((nowMs - startedMs) / 1000);
-  if (seconds > 86400) {
-    const serial = Number(startedAt);
-    const serialMs = (serial - 25569) * 86400000;
-    if (Number.isFinite(serialMs)) {
-      const repaired = Math.round((nowMs - serialMs) / 1000);
-      if (repaired > 0 && repaired <= 86400) seconds = repaired;
+}
+
+function gameInstantCandidates_(startedAt) {
+  const found = [];
+
+  const push = ms => {
+    if (Number.isFinite(ms)) found.push(ms);
+  };
+
+  if (
+    startedAt instanceof Date ||
+    Object.prototype.toString.call(startedAt) === "[object Date]"
+  ) {
+    push(startedAt.getTime());
+    return found;
+  }
+
+  const text = String(startedAt == null ? "" : startedAt)
+    .trim()
+    .replace(/^'+/, "");
+
+  if (!text) return found;
+
+  push(Date.parse(text));
+
+  const dmy = text.match(
+    /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/
+  );
+
+  if (dmy) {
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      push(new Date(
+        year,
+        month - 1,
+        day,
+        Number(dmy[4] || 0),
+        Number(dmy[5] || 0),
+        Number(dmy[6] || 0)
+      ).getTime());
     }
   }
-  if (!Number.isFinite(seconds) || seconds < 0 || seconds > 86400) {
+
+  const serial = Number(text);
+  if (Number.isFinite(serial) && serial > 20000 && serial < 80000) {
+    push(Math.round((serial - 25569) * 86400000));
+  }
+
+  return found;
+}
+
+function gameElapsedSeconds_(startedAt, nowMs) {
+  const offset = sheetZoneOffsetMs_(nowMs);
+  const options = [];
+
+  gameInstantCandidates_(startedAt).forEach(ms => {
+    options.push(ms, ms - offset, ms + offset);
+  });
+
+  let best = null;
+
+  options.forEach(ms => {
+    const seconds = Math.round((nowMs - ms) / 1000);
+    if (seconds < -90 || seconds > 86400) return;
+    const rank = seconds < 0 ? 100000 + Math.abs(seconds) : seconds;
+    if (!best || rank < best.rank) {
+      best = {
+        rank: rank,
+        seconds: Math.max(1, seconds)
+      };
+    }
+  });
+
+  if (!best) {
     throw new Error("ข้อมูลเวลาเริ่มเกมไม่ถูกต้อง");
   }
-  return Math.max(1, seconds);
+
+  return best.seconds;
 }
 
 function gamePointValue_(question) {
