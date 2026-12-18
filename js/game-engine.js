@@ -2892,9 +2892,9 @@ function togglePlayFullscreen() {
   if (!request) {
 
     showGameToast(
-      "อุปกรณ์นี้ไม่รองรับเต็มจอในเบราว์เซอร์ บน iPhone ให้กดแชร์ แล้วเลือก เพิ่มไปยังหน้าจอโฮม",
+      iosHomeScreenHint(),
       "info",
-      4200
+      9000
     );
 
     return;
@@ -2903,11 +2903,24 @@ function togglePlayFullscreen() {
   Promise.resolve(request.call(root)).catch(() => {
 
     showGameToast(
-      "เปิดเต็มจอไม่ได้ บน iPhone ให้กดแชร์ แล้วเลือก เพิ่มไปยังหน้าจอโฮม",
+      iosHomeScreenHint(),
       "info",
-      4200
+      9000
     );
   });
+}
+
+function iosHomeScreenHint() {
+
+  const ua = navigator.userAgent || "";
+  const inApp = /Line\/|FBAN|FBAV|Instagram|Musical|Twitter/i.test(ua);
+
+  if (inApp) {
+
+    return "ในแอปนี้ไม่มีเมนูนั้น กด ••• แล้วเลือก เปิดใน Safari จากนั้นกดแชร์ แล้วกด ดูเพิ่มเติม จึงจะเจอ เพิ่มไปยังหน้าจอโฮม";
+  }
+
+  return "เปิดใน Safari ก่อน กดแชร์หรือปุ่ม ••• แล้วกด ดูเพิ่มเติม รายการสั้น ๆ จะยังไม่ขึ้นชื่อนี้ ถ้ายังไม่เจอให้เลื่อนลงกด แก้ไขการทำงาน";
 }
 
 document.getElementById("btnFullscreen")?.addEventListener(
