@@ -977,14 +977,16 @@ function remoteGamePayload() {
 // 10. SAVE GAME RESULT TO APPS SCRIPT
 // ============================================================
 
+let finishSyncPromise = null;
+
 async function finishFreeSync(status, options) {
 
-  if (
-    !Game.remoteAttemptId ||
-    Game.remoteFinishPending
-  ) {
-
+  if (!Game.remoteAttemptId) {
     return false;
+  }
+
+  if (finishSyncPromise) {
+    return finishSyncPromise;
   }
 
   if (Game.remoteFinalized) {
@@ -995,6 +997,17 @@ async function finishFreeSync(status, options) {
   Game.remoteFinishStatus = status;
 
   Game.remoteFinishPending = true;
+
+  finishSyncPromise = finishFreeSyncRun(status, options);
+
+  try {
+    return await finishSyncPromise;
+  } finally {
+    finishSyncPromise = null;
+  }
+}
+
+async function finishFreeSyncRun(status, options) {
 
   try {
 
@@ -1078,6 +1091,12 @@ async function finishFreeSync(status, options) {
   } catch (err) {
 
     console.error(err);
+
+    showGameToast(
+      "ยังบันทึกผลไม่สำเร็จ: " + err.message,
+      "hurt",
+      5000
+    );
 
     if (!options || !options.silent) {
 
@@ -3221,6 +3240,17 @@ async function cancelCurrentFreeAttempt() {
 
 async function restartCurrentStage() {
   if (freeExitPending || freeStartPending || !Game.stage) return;
+
+  if (
+    Game.remoteAttemptId &&
+    !Game.remoteFinalized &&
+    (Game.remoteFinishStatus === "GAME_OVER" || Game.remoteFinishPending)
+  ) {
+    const saved = await finishFreeSync(
+      Game.remoteFinishStatus || "GAME_OVER"
+    );
+    if (!saved) return;
+  }
 
   const stageId = Game.stage.id;
   const roomMeta = Game.playMode === "ROOM"

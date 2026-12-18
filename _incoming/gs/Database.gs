@@ -804,6 +804,35 @@ function getColumnsAsObjects_(sheetName, columnNames) {
   return rows;
 }
 
+function readSheetTailObjects_(sheetName, limit) {
+
+  const count = Math.max(
+    1,
+    Math.floor(Number(limit) || 1)
+  );
+
+  const sheet = getDatabaseSheet_(sheetName);
+  const headers = getSheetHeaders_(sheet);
+  validateSheetHeaders_(sheetName, headers);
+
+  const lastRow = sheet.getLastRow();
+
+  if (lastRow <= 1 || !headers.length) {
+    return [];
+  }
+
+  const startRow = Math.max(2, lastRow - count + 1);
+  const height = lastRow - startRow + 1;
+  const values = sheet
+    .getRange(startRow, 1, height, headers.length)
+    .getValues();
+
+  return values.map(row =>
+    sheetRowObject_(headers, row)
+  );
+
+}
+
 function getSheetHeaders_(sheet) {
 
   const lastCol = sheet.getLastColumn();

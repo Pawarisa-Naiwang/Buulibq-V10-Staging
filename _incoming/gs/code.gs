@@ -345,7 +345,7 @@ function getDashboardOverview(token) {
     getSheetDataAsObjects("GameAttempts");
 
   const logs =
-    getSheetDataAsObjects("ActivityLogs");
+    readSheetTailObjects_("ActivityLogs", 250);
 
   const activePlayers = participants.filter(p =>
 

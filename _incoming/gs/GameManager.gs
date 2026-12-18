@@ -2306,9 +2306,19 @@ function completeGame(payload) {
       String(attempt.session_type).toUpperCase()
     );
 
-    if (!assessment && hearts === 0) {
+    const requestedStatus = String(
+      payload.attempt_status || ""
+    ).toUpperCase();
+
+    let storedHearts = hearts;
+
+    if (
+      !assessment &&
+      (hearts === 0 || requestedStatus === "GAME_OVER")
+    ) {
 
       finalStatus = "GAME_OVER";
+      storedHearts = 0;
 
     } else if (allAnswered) {
 
@@ -2366,7 +2376,7 @@ function completeGame(payload) {
 
       stars: stars,
 
-      hearts_remaining: hearts,
+      hearts_remaining: storedHearts,
 
       duration: duration,
 
