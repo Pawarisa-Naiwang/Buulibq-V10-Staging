@@ -1015,7 +1015,11 @@ async function finishFreeSync(status, options) {
       Game.playMode !== "ROOM" &&
       !playIsAssessment();
 
-    if (!freeFinish && typeof flushQuizSaves === "function") {
+    const sendAnswers =
+      (freeFinish || playIsAssessment()) &&
+      typeof collectPendingFreeAnswers === "function";
+
+    if (!sendAnswers && typeof flushQuizSaves === "function") {
       await flushQuizSaves();
     }
 
@@ -1046,15 +1050,14 @@ async function finishFreeSync(status, options) {
               Math.round(currentPlaySeconds() || 0)
             ),
 
-          answers: freeFinish &&
-            typeof collectPendingFreeAnswers === "function"
+          answers: sendAnswers
             ? collectPendingFreeAnswers()
             : undefined
         }
       );
 
     if (
-      freeFinish &&
+      sendAnswers &&
       typeof markPendingFreeAnswersSaved === "function"
     ) {
       markPendingFreeAnswersSaved();

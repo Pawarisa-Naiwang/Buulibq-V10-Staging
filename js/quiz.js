@@ -781,10 +781,27 @@ function renderQuizAnswerOptions(
 
         "text-rose-950",
 
+        "border-purple-500",
+
+        "bg-purple-100",
+
+        "text-purple-950",
+
         "opacity-55"
       );
 
-      if (index === correctIndex) {
+      if (correctIndex === "kept" && index === selectedIndex) {
+
+        button.classList.add(
+
+          "border-purple-500",
+
+          "bg-purple-100",
+
+          "text-purple-950"
+        );
+
+      } else if (index === correctIndex) {
 
         button.classList.add(
 
@@ -845,10 +862,16 @@ function showQuizAnswerResult({
 
       "border-rose-400",
 
-      "text-rose-950"
+      "text-rose-950",
+
+      "bg-purple-50",
+
+      "border-purple-400",
+
+      "text-purple-950"
     );
 
-    if (isCorrect) {
+    if (isCorrect === true) {
 
       resultBox.classList.add(
 
@@ -859,7 +882,7 @@ function showQuizAnswerResult({
         "text-emerald-950"
       );
 
-    } else {
+    } else if (isCorrect === false) {
 
       resultBox.classList.add(
 
@@ -869,6 +892,17 @@ function showQuizAnswerResult({
 
         "text-rose-950"
       );
+
+    } else {
+
+      resultBox.classList.add(
+
+        "bg-purple-50",
+
+        "border-purple-400",
+
+        "text-purple-950"
+      );
     }
   }
 
@@ -876,7 +910,7 @@ function showQuizAnswerResult({
 
     "quizResultIcon",
 
-    isCorrect ? "🎉" : "😢"
+    isCorrect === true ? "🎉" : (isCorrect === false ? "😢" : "📝")
   );
 
   quizSetText(
@@ -1857,6 +1891,45 @@ async function handleQuizAnswer(
           selectedIndex
         );
       }
+
+    } finally {
+
+      book.sending = false;
+
+      quizSubmitting = false;
+    }
+
+    return;
+  }
+
+  if (playIsAssessment()) {
+
+    sound.uiClick();
+
+    try {
+
+      rememberPendingFreeAnswer(
+        question,
+        selectedIndex
+      );
+
+      book.collected = true;
+
+      renderQuizAnswerOptions(
+        selectedIndex,
+        "kept"
+      );
+
+      showQuizAnswerResult({
+
+        isCorrect: null,
+
+        title: "ตอบแล้ว ไปต่อได้เลย",
+
+        explanation: "ห้องอบรมจะตรวจคำตอบตอนจบด่าน"
+      });
+
+      quizDisableContinue(false);
 
     } finally {
 

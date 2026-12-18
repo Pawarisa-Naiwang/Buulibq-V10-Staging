@@ -1894,6 +1894,165 @@ function saveFreeAnswersBatch_(payload) {
 
 }
 
+function saveAssessmentAnswersBatch_(payload) {
+
+  payload = payload || {};
+
+  const items = Array.isArray(payload.answers)
+    ? payload.answers
+    : [];
+
+  return withScriptLock(() => {
+
+    const attempt = gameAttemptOwner_(payload);
+
+    const sessionType = String(
+      attempt.session_type || ""
+    ).toUpperCase();
+
+    if (
+      !["PRE", "POST"].includes(sessionType) ||
+      !attempt.session_id
+    ) {
+      throw new Error("ไม่ใช่รอบการอบรม");
+    }
+
+    if (String(attempt.attempt_status) !== "IN_PROGRESS") {
+      throw new Error("รอบการเล่นสิ้นสุดแล้ว");
+    }
+
+    const session = gameSession_(attempt.session_id);
+
+    gameEnsureSessionActive_(session);
+
+    gameSessionParticipant_(
+      session,
+      attempt.participant_id
+    );
+
+    const existing = sheetRowsByCell_(
+      "Answers",
+      "attempt_id",
+      attempt.attempt_id
+    );
+
+    const seen = {};
+
+    let score = 0;
+
+    existing.forEach(answer => {
+      seen[String(answer.question_id)] = true;
+      score += Number(answer.score_earned) || 0;
+    });
+
+    const hearts = gameHearts_(attempt.hearts_remaining);
+
+    const questions = gameAttemptQuestions_(attempt);
+
+    const rows = [];
+
+    const saved = [];
+
+    let failure = null;
+
+    items.forEach(item => {
+
+      if (failure) return;
+
+      const questionId = String(
+        item && item.question_id || ""
+      ).trim();
+
+      const selectedAnswer = String(
+        item && item.selected_answer || ""
+      ).trim().toUpperCase();
+
+      if (
+        !questionId ||
+        !["A", "B", "C", "D"].includes(selectedAnswer)
+      ) {
+        failure = new Error("ข้อมูลคำตอบไม่ถูกต้อง");
+        return;
+      }
+
+      if (seen[questionId]) {
+        saved.push({
+          duplicate: true,
+          question_id: questionId
+        });
+        return;
+      }
+
+      const question = questions.find(q =>
+        String(q.question_id) === questionId
+      );
+
+      if (!question) {
+        failure = new Error("คำถามนี้ไม่อยู่ในชุดข้อสอบของคุณ");
+        return;
+      }
+
+      const correctAnswer = String(
+        question.correct_answer || ""
+      ).trim().toUpperCase();
+
+      if (!["A", "B", "C", "D"].includes(correctAnswer)) {
+        failure = new Error("ข้อมูลเฉลยไม่ถูกต้อง");
+        return;
+      }
+
+      const isCorrect = selectedAnswer === correctAnswer;
+
+      const scoreEarned = isCorrect ? 1 : 0;
+
+      score += scoreEarned;
+
+      seen[questionId] = true;
+
+      rows.push({
+        answer_id: generateId("ANS"),
+        attempt_id: attempt.attempt_id,
+        question_id: questionId,
+        selected_answer: selectedAnswer,
+        is_correct: isCorrect,
+        score_earned: scoreEarned,
+        answered_at: new Date().toISOString()
+      });
+
+      saved.push({
+        question_id: questionId,
+        duplicate: false
+      });
+
+    });
+
+    if (rows.length) {
+
+      appendRowObjectsBatch("Answers", rows);
+
+      updateRowById(
+        "GameAttempts",
+        "attempt_id",
+        attempt.attempt_id,
+        {
+          score: score,
+          hearts_remaining: hearts
+        }
+      );
+
+    }
+
+    if (failure) throw failure;
+
+    return {
+      saved: saved,
+      allAnswers: existing.concat(rows)
+    };
+
+  });
+
+}
+
 function saveCheckpoint(payload) {
   payload = payload || {};
   return {
@@ -1920,18 +2079,22 @@ function gameTryCompleteSession_(sessionId) {
   }
 
   const members =
-    getSheetDataAsObjects("SessionParticipants")
+    sheetRowsByCell_(
+      "SessionParticipants",
+      "session_id",
+      sessionId
+    ).filter(p =>
 
-      .filter(p =>
+      String(p.eligibility_status) === "ELIGIBLE"
 
-        String(p.session_id) === String(sessionId) &&
-
-        String(p.eligibility_status) === "ELIGIBLE"
-
-      );
+    );
 
   const participants =
-    getSheetDataAsObjects("Participants");
+    sheetRowsByCell_(
+      "Participants",
+      "room_id",
+      session.room_id
+    );
 
   const eligible = members.filter(m =>
 
@@ -2191,17 +2354,16 @@ function completeGame(payload) {
     if (attempt.session_id) {
 
       const member =
-        getSheetDataAsObjects("SessionParticipants")
+        sheetRowsByCell_(
+          "SessionParticipants",
+          "session_id",
+          attempt.session_id
+        ).find(p =>
 
-          .find(p =>
+          String(p.participant_id) ===
+            String(attempt.participant_id)
 
-            String(p.session_id) ===
-              String(attempt.session_id) &&
-
-            String(p.participant_id) ===
-              String(attempt.participant_id)
-
-          );
+        );
 
       if (member) {
 

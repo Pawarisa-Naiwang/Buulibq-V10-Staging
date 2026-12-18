@@ -1263,31 +1263,83 @@ function doPost(e) {
       case "completeGame":
       case "saveGameResult": {
 
-        const attempt = gameAttemptOwner_(
-          safePayload
-        );
+        const incoming = Array.isArray(p.answers)
+          ? p.answers
+          : [];
 
-        const finishPayload = questFinishPayload_(
+        if (incoming.length > 80) {
+          throw new Error("ข้อมูลคำตอบไม่ถูกต้อง");
+        }
 
-          p,
+        data = withScriptLock(() => {
 
-          attempt
+          const opened = gameAttemptOwner_(
+            safePayload
+          );
 
-        );
+          const assessment = ["PRE", "POST"].includes(
+            String(opened.session_type || "").toUpperCase()
+          );
 
-        data = completeGame({
+          let gradedAnswers = null;
 
-          ...finishPayload,
+          if (assessment && incoming.length) {
 
-          account_id: identity.account_id,
+            const batch = saveAssessmentAnswersBatch_({
 
-          firebase_uid: identity.firebase_uid,
+              attempt_id: opened.attempt_id,
 
-          attempt_id: attempt.attempt_id,
+              participant_id: opened.participant_id,
 
-          participant_id: attempt.participant_id,
+              account_id: identity.account_id,
 
-          room_id: attempt.room_id
+              firebase_uid: identity.firebase_uid,
+
+              room_id: opened.room_id,
+
+              session_id: opened.session_id,
+
+              stage_id: opened.stage_id,
+
+              session_type: opened.session_type,
+
+              answers: incoming
+
+            });
+
+            gradedAnswers = batch.allAnswers;
+
+          }
+
+          const attempt = gameAttemptOwner_(
+            safePayload
+          );
+
+          const finishPayload = questFinishPayload_(
+
+            p,
+
+            attempt
+
+          );
+
+          return completeGame({
+
+            ...finishPayload,
+
+            account_id: identity.account_id,
+
+            firebase_uid: identity.firebase_uid,
+
+            attempt_id: attempt.attempt_id,
+
+            participant_id: attempt.participant_id,
+
+            room_id: attempt.room_id,
+
+            graded_answers: gradedAnswers
+
+          });
 
         });
 
